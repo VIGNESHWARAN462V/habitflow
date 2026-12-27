@@ -5,8 +5,9 @@
 // the reminder time just arrived (5-minute window), the habit is scheduled
 // today, not yet completed, and not already reminded today — then sends a
 // Web Push to every device the user subscribed. Habits then repeat every
-// repeat_interval_minutes (30/60/120; 0 = never) until marked done, capped
-// at 12 repeats per day and stopping at local midnight.
+// repeat_interval_minutes (presets 30/60/120 or any custom 5-720; 0 =
+// never) until marked done, capped at 48 repeats per day (so short custom
+// intervals keep nudging for hours) and stopping at local midnight.
 //
 // Required secrets (Edge Functions -> Secrets):
 //   CRON_SECRET        shared secret; pg_cron sends it as x-cron-secret
@@ -22,7 +23,7 @@ import webpush from 'npm:web-push@3.6.7';
 const APP_URL = 'https://vigneshwaran462v.github.io/habitflow/';
 const DEFAULT_TIMEZONE = 'Asia/Kolkata';
 const WINDOW_MINUTES = 5;
-const MAX_REPEATS_PER_DAY = 12;
+const MAX_REPEATS_PER_DAY = 48;
 
 interface Habit {
   id: string;
@@ -195,8 +196,10 @@ Deno.serve(async (req: Request) => {
         // repeat_if_missed (true = hourly, false = never).
         const rawInterval = habit.repeat_interval_minutes;
         const interval =
-          rawInterval === 0 || rawInterval === 30 || rawInterval === 60 || rawInterval === 120
-            ? rawInterval
+          typeof rawInterval === 'number' &&
+          Number.isFinite(rawInterval) &&
+          (rawInterval === 0 || (rawInterval >= 5 && rawInterval <= 720))
+            ? Math.round(rawInterval)
             : habit.repeat_if_missed
               ? 60
               : 0;
