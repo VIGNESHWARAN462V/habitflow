@@ -1,7 +1,10 @@
-/* HabitFlow service worker: cache-first app shell for installability and
-   offline starts. Only same-origin GET requests are cached; API/auth
-   traffic (Supabase) always goes to the network. */
-const CACHE = 'habitflow-v3';
+/* HabitFlow service worker: installability + offline starts, without
+   serving stale app code. Navigations/index.html are NETWORK-FIRST so a
+   new deploy (e.g. alarm code) reaches the installed PWA on the next
+   launch instead of one launch later; hashed JS/CSS assets are
+   cache-first (immutable per deploy); other same-origin GETs are
+   stale-while-revalidate. API/auth traffic (Supabase) is network only. */
+const CACHE = 'habitflow-v4';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -27,8 +30,32 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // Supabase etc.: network only
 
+  const isNavigation =
+    request.mode === 'navigate' ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('/index.html');
+  const isHashedAsset = /\/assets\/.+-[A-Za-z0-9_-]{6,}\.(js|css)$/.test(url.pathname);
+
+  if (isNavigation) {
+    // Network-first: fresh index.html (pointing at the newest bundle)
+    // whenever online; cached shell only as an offline fallback.
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request).then((cached) => cached || caches.match('./'))),
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(request).then((cached) => {
+      if (cached && isHashedAsset) return cached; // Immutable per deploy.
       const network = fetch(request)
         .then((response) => {
           if (response.ok) {
@@ -38,10 +65,14 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() => cached);
-      // Stale-while-revalidate: instant shell, fresh copy next visit.
       return cached || network;
     }),
   );
+});
+
+// Allow the page to activate a waiting worker immediately.
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 /* --- Web Push: real reminders even when the app is closed -------------
