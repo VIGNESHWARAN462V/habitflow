@@ -142,6 +142,66 @@ legend { font-weight: 600; padding: 0; margin-bottom: 8px; }
   accent-color: var(--accent);
   flex: none;
 }
+.switch-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.switch-state {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  min-width: 44px;
+  text-align: center;
+}
+.switch-state.is-on {
+  background: #16a34a;
+  color: #fff;
+}
+.switch-state.is-off {
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border, var(--muted));
+}
+.alarm-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 16px;
+  margin: 4px 0 2px;
+}
+.alarm-status .status-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: none;
+}
+.alarm-status.is-on {
+  color: #16a34a;
+}
+.alarm-status.is-on .status-dot {
+  background: #16a34a;
+  box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.18);
+}
+.alarm-status.is-off {
+  color: var(--muted);
+}
+.alarm-status.is-off .status-dot {
+  background: #dc2626;
+  box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.15);
+}
+.alarm-confirm {
+  color: #16a34a;
+  font-weight: 700;
+}
+.alarm-blocked {
+  color: #dc2626;
+  font-weight: 700;
+}
 
 .segmented {
   display: flex;
