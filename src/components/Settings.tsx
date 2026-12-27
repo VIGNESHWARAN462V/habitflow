@@ -108,12 +108,12 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
         </label>
         <p className="muted">
           {permission === 'unsupported'
-            ? 'This browser does not support notifications. In-app reminder banners will still appear.'
+            ? 'This browser does not support notifications, so push reminders cannot arrive on this device.'
             : permission === 'granted'
-              ? 'Browser notifications are allowed. With push enabled below, reminders also arrive when HabitFlow is closed.'
+              ? 'Notifications are allowed. With push enabled below, reminders arrive at the time you set, even when HabitFlow is closed.'
               : permission === 'denied'
-                ? 'Browser notifications are blocked in your browser settings. In-app banners will still appear.'
-                : 'Allow browser notifications so reminders can pop up, and enable push below for reminders when the app is closed.'}
+                ? 'Notifications are blocked in your browser settings. Allow them so push reminders can arrive at the set time.'
+                : 'Enable push below so reminders arrive as notifications at the time you set for each habit.'}
         </p>
         {permission === 'default' && (
           <button type="button" className="btn-ghost" onClick={requestPermission}>
