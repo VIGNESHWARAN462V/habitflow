@@ -4,8 +4,13 @@ import {
   CATEGORIES,
   HABIT_COLORS,
   HABIT_ICONS,
+  REPEAT_INTERVAL_MAX,
+  REPEAT_INTERVAL_MIN,
   REPEAT_INTERVAL_OPTIONS,
+  clampRepeatInterval,
+  isPresetRepeatInterval,
   normalizeRepeatInterval,
+  repeatIntervalLabel,
   type Frequency,
   type Habit,
   type RepeatIntervalMinutes,
@@ -54,9 +59,26 @@ export default function HabitForm({ habit, starter, onSave, onDelete, onClose }:
   const [reminderTime, setReminderTime] = useState(
     habit?.reminder_time ?? starter?.reminder_time ?? '09:00',
   );
-  const [repeatInterval, setRepeatInterval] = useState<RepeatIntervalMinutes>(
-    habit ? normalizeRepeatInterval(habit) : 60,
+  const initialInterval = habit ? normalizeRepeatInterval(habit) : 60;
+  // 'custom' when the habit already has a non-preset interval, so editing
+  // it opens with Custom selected and the value filled in.
+  const [repeatChoice, setRepeatChoice] = useState<string>(
+    isPresetRepeatInterval(initialInterval) ? String(initialInterval) : 'custom',
   );
+  const [customMinutes, setCustomMinutes] = useState<string>(
+    isPresetRepeatInterval(initialInterval) ? '45' : String(initialInterval),
+  );
+  const customValue = Number(customMinutes);
+  const customValid =
+    Number.isInteger(customValue) &&
+    customValue >= REPEAT_INTERVAL_MIN &&
+    customValue <= REPEAT_INTERVAL_MAX;
+  const repeatInterval: RepeatIntervalMinutes =
+    repeatChoice === 'custom'
+      ? customValid
+        ? customValue
+        : clampRepeatInterval(customValue || REPEAT_INTERVAL_MIN)
+      : Number(repeatChoice);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -72,6 +94,12 @@ export default function HabitForm({ habit, starter, onSave, onDelete, onClose }:
     }
     if (frequency === 'custom' && days.length === 0) {
       setError('Pick at least one day.');
+      return;
+    }
+    if (reminderEnabled && repeatChoice === 'custom' && !customValid) {
+      setError(
+        `Custom repeat must be between ${REPEAT_INTERVAL_MIN} and ${REPEAT_INTERVAL_MAX} minutes.`,
+      );
       return;
     }
     setBusy(true);
@@ -258,21 +286,39 @@ export default function HabitForm({ habit, starter, onSave, onDelete, onClose }:
                 <label>
                   Repeat reminder
                   <select
-                    value={repeatInterval}
-                    onChange={(e) =>
-                      setRepeatInterval(Number(e.target.value) as RepeatIntervalMinutes)
-                    }
+                    value={repeatChoice}
+                    onChange={(e) => setRepeatChoice(e.target.value)}
                   >
                     {REPEAT_INTERVAL_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
                         {o.label}
                       </option>
                     ))}
+                    <option value="custom">Custom…</option>
                   </select>
                   <span className="optional">
                     Keeps reminding until you mark it done.
                   </span>
                 </label>
+                {repeatChoice === 'custom' && (
+                  <label>
+                    Repeat every (minutes)
+                    <input
+                      type="number"
+                      min={REPEAT_INTERVAL_MIN}
+                      max={REPEAT_INTERVAL_MAX}
+                      step={5}
+                      value={customMinutes}
+                      onChange={(e) => setCustomMinutes(e.target.value)}
+                      required
+                    />
+                    <span className="optional">
+                      {customValid
+                        ? `Remind me every ${repeatIntervalLabel(customValue)} until done.`
+                        : `Enter ${REPEAT_INTERVAL_MIN}–${REPEAT_INTERVAL_MAX} minutes (e.g. 45, or 90 for 1 hr 30 min).`}
+                    </span>
+                  </label>
+                )}
               </>
             )}
           </fieldset>
