@@ -1,4 +1,11 @@
 import { useEffect, useState } from 'react';
+import {
+  isAlarmEnabled,
+  isAlarmUnlocked,
+  playTestAlarm,
+  setAlarmEnabled,
+  stopAlarm,
+} from '../lib/alarm';
 import { DEMO_MODE } from '../lib/auth';
 import {
   getPushState,
@@ -24,6 +31,9 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
   const [pushState, setPushState] = useState<PushState | 'loading'>('loading');
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
+  const [alarmOn, setAlarmOn] = useState(isAlarmEnabled());
+  const [alarmReady, setAlarmReady] = useState(isAlarmUnlocked());
+  const [alarmTesting, setAlarmTesting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,6 +66,20 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
     } finally {
       setPushBusy(false);
     }
+  }
+
+  function toggleAlarm(enabled: boolean) {
+    setAlarmOn(enabled);
+    setAlarmEnabled(enabled);
+    if (!enabled) stopAlarm();
+  }
+
+  async function enableAndTestAlarm() {
+    toggleAlarm(true);
+    setAlarmTesting(true);
+    const unlocked = await playTestAlarm(2000);
+    setAlarmReady(unlocked);
+    window.setTimeout(() => setAlarmTesting(false), 2000);
   }
 
   async function update(patch: Partial<UserSettings>) {
@@ -158,6 +182,33 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
                 : 'Enable push notifications'}
           </button>
         )}
+
+        <h3 className="card-subtitle">Alarm sound (in-app) ⏰</h3>
+        <label className="switch-row">
+          <span>Ring alarm when app is open</span>
+          <input
+            type="checkbox"
+            checked={alarmOn}
+            onChange={(e) => toggleAlarm(e.target.checked)}
+          />
+        </label>
+        <p className="muted">
+          You get both: when HabitFlow is <strong>open</strong>, a full-screen alarm rings with
+          sound and vibration at the habit's reminder time (Mark done / Snooze 5 min /
+          Dismiss). When the app is <strong>closed</strong>, you get the push notification
+          above instead — iPhone web apps can't ring a true alarm while closed.
+          {alarmOn && alarmReady
+            ? ' Alarm sound is enabled on this device ✓'
+            : ' Tap the button once so this device allows alarm sound.'}
+        </p>
+        <button
+          type="button"
+          className={alarmOn && alarmReady ? 'btn-ghost' : 'btn-primary'}
+          onClick={() => void enableAndTestAlarm()}
+          disabled={alarmTesting}
+        >
+          {alarmTesting ? '🔔 Ringing…' : 'Enable alarm sound & test'}
+        </button>
       </div>
 
       <div className="card settings-card">
