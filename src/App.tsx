@@ -44,8 +44,14 @@ interface AlarmState {
 }
 
 const ALARMED_SLOTS_KEY = 'habitflow:alarmed-slots';
-/** Ring if the app is open within this many minutes after a slot time. */
-const ALARM_WINDOW_MINUTES = 5;
+/**
+ * How long after a slot time the alarm may still ring when the app is
+ * open (or returns to foreground). Repeat habits stay ringable until the
+ * next repeat slot; no-repeat habits get a generous overdue window.
+ * The old fixed 5-minute window silently missed alarms whenever iOS
+ * suspended timers (screen lock / background) past those 5 minutes.
+ */
+const ALARM_OVERDUE_MINUTES_NO_REPEAT = 60;
 const SNOOZE_MINUTES = 5;
 
 function readAlarmedSlots(): Set<string> {
@@ -202,29 +208,48 @@ export default function App() {
         }
 
         const [hRaw, mRaw] = habit.reminder_time.split(':').map(Number);
+        if (!Number.isFinite(hRaw) || !Number.isFinite(mRaw)) continue;
         const reminderMinutes = (hRaw ?? 0) * 60 + (mRaw ?? 0);
         const diff = nowMinutes - reminderMinutes;
         if (diff < 0) continue;
         const interval = normalizeRepeatInterval(habit);
         const slotIndex = interval > 0 ? Math.floor(diff / interval) : 0;
-        if (slotIndex > 48) continue; // Same daily repeat cap as push.
+        const slotMinutes = reminderMinutes + slotIndex * interval;
+        if (slotMinutes >= 1440) continue; // Slots stay within the same day.
         const slotAge = diff - slotIndex * interval;
-        if (slotAge >= ALARM_WINDOW_MINUTES) continue;
-        const slotKey = `${habit.id}|${today}|${slotIndex}`;
+        const windowMinutes = interval > 0 ? interval : ALARM_OVERDUE_MINUTES_NO_REPEAT;
+        if (slotAge >= windowMinutes) continue;
+        // Include the reminder time + interval in the guard key: keying by
+        // slot index alone meant editing the reminder time later the same
+        // day (e.g. setting a test alarm) was suppressed as "already rung".
+        const slotKey = `${habit.id}|${today}|${habit.reminder_time}|${interval}|${slotIndex}`;
         if (alarmed.has(slotKey)) continue;
         alarmed.add(slotKey);
         rememberAlarmedSlot(slotKey);
         setAlarm({
           habitId: habit.id,
           slotKey,
-          slotTime: minutesToHHMM(reminderMinutes + slotIndex * interval),
+          slotTime: minutesToHHMM(slotMinutes),
         });
         return; // One alarm at a time; the next check queues any others.
       }
     };
     check();
-    const timer = window.setInterval(check, 15_000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(check, 10_000);
+    // iOS suspends timers while the PWA is backgrounded/locked, so also
+    // check the moment the app returns to the foreground.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') check();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', check);
+    window.addEventListener('pageshow', check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', check);
+      window.removeEventListener('pageshow', check);
+    };
   }, [data, doneByHabit, alarm]);
 
   const alarmHabit = alarm ? data?.habits.find((h) => h.id === alarm.habitId) ?? null : null;
@@ -408,6 +433,8 @@ export default function App() {
           <Settings
             user={user}
             settings={data.settings}
+            habits={data.habits}
+            doneByHabit={doneByHabit}
             onSave={saveSettings}
             onSignOut={handleSignOut}
           />
