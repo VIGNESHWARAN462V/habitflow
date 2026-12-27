@@ -40,6 +40,10 @@ jobs:
           # by Row Level Security (see supabase/schema.sql).
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          # Optional: VAPID public key for Web Push reminders (public by
+          # design; the private key lives only in Supabase Edge Function
+          # secrets). Without it, push is disabled in the deployed app.
+          VITE_VAPID_PUBLIC_KEY: ${{ vars.VITE_VAPID_PUBLIC_KEY }}
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
