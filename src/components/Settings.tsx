@@ -13,16 +13,25 @@ import {
   unsubscribeFromPush,
   type PushState,
 } from '../lib/push';
-import type { SessionUser, Theme, UserSettings } from '../lib/types';
+import { addDays, formatTime, isScheduledOn, todayKey } from '../lib/dates';
+import {
+  normalizeRepeatInterval,
+  type Habit,
+  type SessionUser,
+  type Theme,
+  type UserSettings,
+} from '../lib/types';
 
 interface Props {
   user: SessionUser;
   settings: UserSettings;
+  habits: Habit[];
+  doneByHabit: Map<string, Set<string>>;
   onSave: (settings: UserSettings) => Promise<void>;
   onSignOut: () => Promise<void>;
 }
 
-export default function Settings({ user, settings, onSave, onSignOut }: Props) {
+export default function Settings({ user, settings, habits, doneByHabit, onSave, onSignOut }: Props) {
   const [displayName, setDisplayName] = useState(settings.display_name);
   const [saved, setSaved] = useState(false);
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(
@@ -35,6 +44,72 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
   const [alarmReady, setAlarmReady] = useState(isAlarmUnlocked());
   const [alarmBlocked, setAlarmBlocked] = useState(false);
   const [alarmTesting, setAlarmTesting] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  // Next in-app alarm slot, so the user can verify the alarm is armed.
+  const nextAlarm = (() => {
+    const now = new Date(nowTick);
+    const today = todayKey();
+    const nowMinutes = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+    let best: { title: string; dayOffset: number; minutes: number; overdue: boolean } | null = null;
+    for (const habit of habits) {
+      if (!habit.reminder_enabled || !habit.reminder_time) continue;
+      const [hRaw, mRaw] = habit.reminder_time.split(':').map(Number);
+      if (!Number.isFinite(hRaw) || !Number.isFinite(mRaw)) continue;
+      const start = (hRaw ?? 0) * 60 + (mRaw ?? 0);
+      const interval = normalizeRepeatInterval(habit);
+      for (let dayOffset = 0; dayOffset < 8; dayOffset++) {
+        const dateKey = addDays(today, dayOffset);
+        if (!isScheduledOn(habit, dateKey)) continue;
+        if (dayOffset === 0 && doneByHabit.get(habit.id)?.has(today)) break;
+        // First slot not yet past (today), or the day's first slot.
+        let slot = start;
+        let overdue = false;
+        if (dayOffset === 0 && nowMinutes > start) {
+          if (interval > 0) {
+            slot = start + Math.floor((nowMinutes - start) / interval) * interval;
+            overdue = slot < nowMinutes; // current repeat slot, rings while open
+            if (slot >= 1440) continue;
+          } else if (nowMinutes - start < 60) {
+            overdue = true;
+          } else {
+            continue; // today's slot long past; look at later days
+          }
+        }
+        const candidate = { title: habit.title, dayOffset, minutes: slot, overdue };
+        if (
+          !best ||
+          candidate.dayOffset < best.dayOffset ||
+          (candidate.dayOffset === best.dayOffset && candidate.minutes < best.minutes)
+        ) {
+          best = candidate;
+        }
+        break; // earliest day for this habit found
+      }
+    }
+    return best;
+  })();
+  const nextAlarmText = !alarmOn
+    ? 'Next alarm: none — alarm is OFF'
+    : nextAlarm
+      ? `Next alarm: ${nextAlarm.title} at ${formatTime(
+          `${String(Math.floor(nextAlarm.minutes / 60)).padStart(2, '0')}:${String(
+            nextAlarm.minutes % 60,
+          ).padStart(2, '0')}`,
+        )} ${
+          nextAlarm.dayOffset === 0
+            ? nextAlarm.overdue
+              ? 'today (due now — keep the app open)'
+              : 'today'
+            : nextAlarm.dayOffset === 1
+              ? 'tomorrow'
+              : `in ${nextAlarm.dayOffset} days`
+        }`
+      : 'Next alarm: none — set a reminder time on a habit';
 
   useEffect(() => {
     let cancelled = false;
@@ -212,6 +287,9 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
           sound and vibration at the habit's reminder time (Mark done / Snooze 5 min /
           Dismiss). When the app is <strong>closed</strong>, you get the push notification
           above instead — iPhone web apps can't ring a true alarm while closed.
+        </p>
+        <p className="alarm-confirm" role="status">
+          ⏰ {nextAlarmText}
         </p>
         {alarmOn && alarmReady && (
           <p className="alarm-confirm" role="status">
