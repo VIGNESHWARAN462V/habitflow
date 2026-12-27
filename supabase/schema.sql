@@ -28,6 +28,8 @@ create table if not exists public.habits (
   reminder_time time,
   reminder_enabled boolean not null default false,
   repeat_if_missed boolean not null default true,
+  repeat_interval_minutes integer not null default 60
+    check (repeat_interval_minutes in (0, 30, 60, 120)),
   created_at timestamptz not null default now()
 );
 
@@ -110,3 +112,95 @@ create policy "user_settings_update_own" on public.user_settings
 drop policy if exists "user_settings_delete_own" on public.user_settings;
 create policy "user_settings_delete_own" on public.user_settings
   for delete using (auth.uid() = user_id);
+
+-- ---------------------------------------------------------------------------
+-- Web Push notifications (real reminders when the app is closed)
+-- Existing projects: run supabase/push-setup.sql instead of this whole file.
+-- ---------------------------------------------------------------------------
+
+alter table public.user_settings
+  add column if not exists timezone text not null default 'Asia/Kolkata';
+
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  endpoint text unique not null,
+  p256dh text not null,
+  auth text not null,
+  user_agent text,
+  timezone text not null default 'Asia/Kolkata',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists push_subscriptions_user_id_idx
+  on public.push_subscriptions (user_id);
+
+alter table public.push_subscriptions enable row level security;
+
+drop policy if exists "push_subscriptions_select_own" on public.push_subscriptions;
+create policy "push_subscriptions_select_own" on public.push_subscriptions
+  for select using (auth.uid() = user_id);
+
+drop policy if exists "push_subscriptions_insert_own" on public.push_subscriptions;
+create policy "push_subscriptions_insert_own" on public.push_subscriptions
+  for insert with check (auth.uid() = user_id);
+
+drop policy if exists "push_subscriptions_update_own" on public.push_subscriptions;
+create policy "push_subscriptions_update_own" on public.push_subscriptions
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "push_subscriptions_delete_own" on public.push_subscriptions;
+create policy "push_subscriptions_delete_own" on public.push_subscriptions
+  for delete using (auth.uid() = user_id);
+
+-- Reminder send log: RLS enabled with NO user policies (service role only).
+create table if not exists public.reminder_sends (
+  id uuid primary key default gen_random_uuid(),
+  habit_id uuid not null references public.habits (id) on delete cascade,
+  user_id uuid not null,
+  sent_date date not null,
+  kind text not null default 'reminder',
+  created_at timestamptz not null default now(),
+  unique (habit_id, sent_date, kind)
+);
+
+alter table public.reminder_sends enable row level security;
+
+-- Every-minute cron calling the send-reminders Edge Function.
+-- Replace <PROJECT_REF>, <ANON_KEY> and <CRON_SECRET> before running
+-- (see supabase/push-setup.sql for details).
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+
+select cron.unschedule('habitflow-reminders')
+where exists (select 1 from cron.job where jobname = 'habitflow-reminders');
+
+select cron.schedule(
+  'habitflow-reminders',
+  '* * * * *',
+  $$
+  select net.http_post(
+    url := 'https://<PROJECT_REF>.supabase.co/functions/v1/send-reminders',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer <ANON_KEY>',
+      'x-cron-secret', '<CRON_SECRET>'
+    ),
+    body := '{}'::jsonb
+  );
+  $$
+);
+
+-- ---------------------------------------------------------------------------
+-- Repeat-interval reminders (existing projects: supabase/repeat-interval.sql)
+-- 0 = never repeat, 30/60/120 = repeat every that many minutes until done.
+-- ---------------------------------------------------------------------------
+
+alter table public.habits
+  add column if not exists repeat_interval_minutes integer not null default 60
+  check (repeat_interval_minutes in (0, 30, 60, 120));
+
+update public.habits
+set repeat_interval_minutes = 0
+where repeat_if_missed = false
+  and repeat_interval_minutes <> 0;
