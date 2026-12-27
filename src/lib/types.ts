@@ -1,8 +1,15 @@
 export type Frequency = 'daily' | 'weekdays' | 'custom';
 export type Theme = 'system' | 'dark' | 'light';
 
-/** How often an incomplete habit's reminder repeats: 0 = never repeat. */
-export type RepeatIntervalMinutes = 0 | 30 | 60 | 120;
+/**
+ * How often an incomplete habit's reminder repeats, in minutes.
+ * 0 = never repeat; otherwise any integer from 5 to 720 (12 hours),
+ * chosen from presets or a custom value in the habit form.
+ */
+export type RepeatIntervalMinutes = number;
+
+export const REPEAT_INTERVAL_MIN = 5;
+export const REPEAT_INTERVAL_MAX = 720;
 
 export const REPEAT_INTERVAL_OPTIONS: { value: RepeatIntervalMinutes; label: string }[] = [
   { value: 0, label: "Don't repeat" },
@@ -10,6 +17,18 @@ export const REPEAT_INTERVAL_OPTIONS: { value: RepeatIntervalMinutes; label: str
   { value: 60, label: 'Every 1 hour' },
   { value: 120, label: 'Every 2 hours' },
 ];
+
+/** True when the interval is one of the preset choices (incl. 0). */
+export function isPresetRepeatInterval(minutes: number): boolean {
+  return REPEAT_INTERVAL_OPTIONS.some((o) => o.value === minutes);
+}
+
+/** Clamp/validate a repeat interval: 0 stays 0, anything else is
+ *  rounded to a whole minute within 5–720. */
+export function clampRepeatInterval(minutes: number): RepeatIntervalMinutes {
+  if (!Number.isFinite(minutes) || minutes <= 0) return 0;
+  return Math.min(REPEAT_INTERVAL_MAX, Math.max(REPEAT_INTERVAL_MIN, Math.round(minutes)));
+}
 
 /**
  * Resolve a habit's repeat interval, back-compatible with habits saved
@@ -21,21 +40,17 @@ export function normalizeRepeatInterval(habit: {
   repeat_if_missed?: boolean | null;
 }): RepeatIntervalMinutes {
   const v = habit.repeat_interval_minutes;
-  if (v === 0 || v === 30 || v === 60 || v === 120) return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return clampRepeatInterval(v);
   return habit.repeat_if_missed === false ? 0 : 60;
 }
 
 export function repeatIntervalLabel(minutes: number): string {
-  switch (minutes) {
-    case 30:
-      return '30 minutes';
-    case 60:
-      return '1 hour';
-    case 120:
-      return '2 hours';
-    default:
-      return '';
-  }
+  if (!minutes || minutes <= 0) return '';
+  if (minutes < 60) return `${minutes} minutes`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (rest === 0) return hours === 1 ? '1 hour' : `${hours} hours`;
+  return `${hours} hr ${rest} min`;
 }
 
 export interface Habit {
