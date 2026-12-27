@@ -10,12 +10,13 @@ import Settings from './components/Settings';
 import { getCurrentUser, onAuthChange, signOut } from './lib/auth';
 import { isScheduledOn, todayKey } from './lib/dates';
 import { store } from './lib/store';
-import type {
-  AppData,
-  Habit,
-  SessionUser,
-  StarterIdea,
-  UserSettings,
+import {
+  normalizeRepeatInterval,
+  type AppData,
+  type Habit,
+  type SessionUser,
+  type StarterIdea,
+  type UserSettings,
 } from './lib/types';
 
 type Tab = 'dashboard' | 'calendar' | 'analytics' | 'awards' | 'settings';
@@ -139,8 +140,9 @@ export default function App() {
       const [h, m] = habit.reminder_time.split(':').map(Number);
       const reminderMinutes = (h ?? 0) * 60 + (m ?? 0);
       if (nowMinutes < reminderMinutes) return false;
-      // Non-repeating reminders only nag for an hour after the set time.
-      if (!habit.repeat_if_missed && nowMinutes > reminderMinutes + 60) return false;
+      // Non-repeating reminders only nag for an hour after the set time;
+      // repeating ones stay due until the habit is marked done.
+      if (normalizeRepeatInterval(habit) === 0 && nowMinutes > reminderMinutes + 60) return false;
       const snoozedUntil = snoozes[`${habit.id}:${today}`] ?? 0;
       return Date.now() >= snoozedUntil;
     });
@@ -245,7 +247,9 @@ export default function App() {
     (habit: Habit) => {
       if (!user) return;
       const key = `${habit.id}:${todayKey()}`;
-      const next = { ...snoozes, [key]: Date.now() + 30 * 60 * 1000 };
+      const interval = normalizeRepeatInterval(habit);
+      const snoozeMinutes = interval > 0 ? interval : 30;
+      const next = { ...snoozes, [key]: Date.now() + snoozeMinutes * 60 * 1000 };
       setSnoozes(next);
       localStorage.setItem(snoozeKey(user.id), JSON.stringify(next));
       // Allow a fresh notification after the snooze expires.
