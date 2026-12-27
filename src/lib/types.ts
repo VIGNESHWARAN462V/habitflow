@@ -1,6 +1,43 @@
 export type Frequency = 'daily' | 'weekdays' | 'custom';
 export type Theme = 'system' | 'dark' | 'light';
 
+/** How often an incomplete habit's reminder repeats: 0 = never repeat. */
+export type RepeatIntervalMinutes = 0 | 30 | 60 | 120;
+
+export const REPEAT_INTERVAL_OPTIONS: { value: RepeatIntervalMinutes; label: string }[] = [
+  { value: 0, label: "Don't repeat" },
+  { value: 30, label: 'Every 30 minutes' },
+  { value: 60, label: 'Every 1 hour' },
+  { value: 120, label: 'Every 2 hours' },
+];
+
+/**
+ * Resolve a habit's repeat interval, back-compatible with habits saved
+ * before the column existed: repeat_if_missed=true meant hourly repeats,
+ * false meant no repeat.
+ */
+export function normalizeRepeatInterval(habit: {
+  repeat_interval_minutes?: number | null;
+  repeat_if_missed?: boolean | null;
+}): RepeatIntervalMinutes {
+  const v = habit.repeat_interval_minutes;
+  if (v === 0 || v === 30 || v === 60 || v === 120) return v;
+  return habit.repeat_if_missed === false ? 0 : 60;
+}
+
+export function repeatIntervalLabel(minutes: number): string {
+  switch (minutes) {
+    case 30:
+      return '30 minutes';
+    case 60:
+      return '1 hour';
+    case 120:
+      return '2 hours';
+    default:
+      return '';
+  }
+}
+
 export interface Habit {
   id: string;
   user_id: string;
@@ -16,6 +53,9 @@ export interface Habit {
   reminder_time: string | null; // HH:MM (24h)
   reminder_enabled: boolean;
   repeat_if_missed: boolean;
+  /** Minutes between repeat reminders until done; 0 = never repeat.
+   *  Kept in sync with repeat_if_missed (true when > 0). */
+  repeat_interval_minutes: RepeatIntervalMinutes;
   created_at: string;
 }
 
@@ -32,6 +72,9 @@ export interface UserSettings {
   display_name: string;
   notifications_enabled: boolean;
   theme: Theme;
+  /** IANA timezone (e.g. 'Asia/Kolkata'); used to time push reminders.
+   *  Optional so settings still load before the push migration runs. */
+  timezone?: string;
 }
 
 export interface AppData {

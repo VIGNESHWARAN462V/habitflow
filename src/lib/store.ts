@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import {
   defaultSettings,
+  normalizeRepeatInterval,
   type AppData,
   type Habit,
   type HabitLog,
@@ -28,6 +29,13 @@ export interface Store {
 // Local demo store
 // ---------------------------------------------------------------------------
 
+/** Fill in repeat_interval_minutes for habits saved before it existed,
+ *  and keep repeat_if_missed in sync (true when interval > 0). */
+function normalizeHabit(habit: Habit): Habit {
+  const interval = normalizeRepeatInterval(habit);
+  return { ...habit, repeat_interval_minutes: interval, repeat_if_missed: interval > 0 };
+}
+
 function dataKey(userId: string): string {
   return `habitflow:data:${userId}`;
 }
@@ -35,7 +43,11 @@ function dataKey(userId: string): string {
 function readLocal(user: SessionUser): AppData {
   try {
     const raw = localStorage.getItem(dataKey(user.id));
-    if (raw) return JSON.parse(raw) as AppData;
+    if (raw) {
+      const data = JSON.parse(raw) as AppData;
+      data.habits = (data.habits ?? []).map(normalizeHabit);
+      return data;
+    }
   } catch {
     /* fall through to fresh data */
   }
@@ -50,7 +62,8 @@ const localStore: Store = {
   async load(user) {
     return readLocal(user);
   },
-  async saveHabit(habit) {
+  async saveHabit(rawHabit) {
+    const habit = normalizeHabit(rawHabit);
     const user = { id: habit.user_id, email: '' };
     const data = readLocal(user);
     const idx = data.habits.findIndex((h) => h.id === habit.id);
@@ -118,21 +131,45 @@ const supabaseStore: Store = {
       const { error } = await db.from('user_settings').insert(settings);
       if (error) throw new Error(error.message);
     }
+    // Keep the user's timezone current so push reminders fire at the right
+    // local time. Tolerant: if the timezone column doesn't exist yet (push
+    // migration not run), this update fails quietly and nothing breaks.
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz && settings.timezone !== tz) {
+        const { error } = await db
+          .from('user_settings')
+          .update({ timezone: tz })
+          .eq('user_id', user.id);
+        if (!error) settings = { ...settings, timezone: tz };
+      }
+    } catch {
+      /* timezone is best-effort */
+    }
     return {
-      habits: (habitsRes.data ?? []) as Habit[],
+      habits: ((habitsRes.data ?? []) as Habit[]).map(normalizeHabit),
       logs: (logsRes.data ?? []) as HabitLog[],
       settings,
     };
   },
-  async saveHabit(habit) {
+  async saveHabit(rawHabit) {
     const db = requireSupabase();
+    const habit = normalizeHabit(rawHabit);
     const { data, error } = await db
       .from('habits')
       .upsert(habit)
       .select()
       .single();
-    if (error) throw new Error(error.message);
-    return data as Habit;
+    if (!error) return normalizeHabit(data as Habit);
+    // Tolerant fallback: if the repeat_interval_minutes column doesn't
+    // exist yet (migration not run), save without it rather than failing.
+    if (!/repeat_interval_minutes/.test(error.message)) {
+      throw new Error(error.message);
+    }
+    const { repeat_interval_minutes: _omit, ...legacy } = habit;
+    const retry = await db.from('habits').upsert(legacy).select().single();
+    if (retry.error) throw new Error(retry.error.message);
+    return normalizeHabit({ ...(retry.data as Habit), repeat_interval_minutes: habit.repeat_interval_minutes });
   },
   async deleteHabit(userId, habitId) {
     const db = requireSupabase();
