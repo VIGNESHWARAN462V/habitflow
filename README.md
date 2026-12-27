@@ -16,10 +16,17 @@ in a clearly-labelled local **demo mode**.
 
 ## Features
 
-- **Accounts & authorisation** — email/password sign-up, sign-in and
-  sign-out. Unauthenticated visitors only see the auth screen. With
-  Supabase, authorisation is enforced server-side by Row Level Security:
-  users can only read/write their own habits, logs and settings.
+- **Accounts & authorisation** — email/password sign-up with **email
+  confirmation** (check-your-email screen + resend), sign-in and sign-out.
+  Passwords must be 8+ characters with a letter and a number.
+  Unauthenticated visitors only see the auth screen. With Supabase,
+  authorisation is enforced server-side by Row Level Security: users can
+  only read/write their own habits, logs and settings. See
+  [docs/SECURITY.md](docs/SECURITY.md).
+- **App lock** — optional PIN lock (Settings → Security) that asks for a
+  4–6 digit PIN on app start and after 1 minute in the background; native
+  apps can unlock with Face ID / fingerprint. PIN is stored only on the
+  device as a salted PBKDF2 hash.
 - **Dashboard** — time-aware greeting, today's progress ring,
   total / completed / remaining counts, and today's habit cards.
 - **Create / edit / delete habits** — title, description, emoji icon picker,
@@ -104,10 +111,13 @@ phone:
    [`supabase/schema.sql`](supabase/schema.sql), and run it. This creates the
    `habits`, `habit_logs` and `user_settings` tables with Row Level
    Security policies so each user can only access their own rows.
-3. In **Authentication → Providers**, keep Email enabled. Optionally turn
-   off "Confirm email" (Authentication → Settings) so friends can sign up
-   and start immediately; with confirmation on, they must click the link in
-   their inbox before signing in.
+3. In **Authentication → Providers → Email**, keep Email enabled and
+   **"Confirm email" ON** (full-security setup): new users must click the
+   confirmation link in their inbox before signing in — the app shows a
+   check-your-email screen with a resend button. Set the minimum password
+   length to 8, and set **Site URL** + **Redirect URLs**
+   (Authentication → URL Configuration) to your deployed app URL. Full
+   checklist in [docs/SECURITY.md](docs/SECURITY.md).
 4. Copy your project URL and anon (public) key from **Settings → API**.
 5. Add them to GitHub: repo **Settings → Secrets and variables → Actions →
    Variables** → create `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
@@ -199,6 +209,7 @@ supabase/functions/send-reminders/  Edge Function that sends push reminders
 scripts/prepare-native.mjs  Generates+customises android/ ios/ in CI (not committed)
 capacitor.config.ts       Native app config (com.vigneshwaran.habitflow)
 docs/NATIVE.md            APK install, Play Store + App Store publishing steps
+docs/SECURITY.md          Security model + Supabase dashboard checklist
 resources/                App icon.png + alarm.wav (only native source assets)
 public/                   PWA manifest, service worker, icons
 ```
@@ -245,6 +256,6 @@ public/                   PWA manifest, service worker, icons
 - **Demo mode is not secure storage.** Salted SHA-256 in localStorage is
   fine for a demo, but anyone with the device/browser profile can read the
   data. Use Supabase for real users.
-- Email confirmation, password reset emails and social login are available
-  through Supabase Auth settings but are not wired into the UI beyond
-  sign-up/sign-in.
+- Password reset emails and social login are available through Supabase
+  Auth settings but are not wired into the UI yet. Email confirmation is
+  wired in and required (see docs/SECURITY.md).
