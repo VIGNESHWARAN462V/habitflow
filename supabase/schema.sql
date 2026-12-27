@@ -29,7 +29,7 @@ create table if not exists public.habits (
   reminder_enabled boolean not null default false,
   repeat_if_missed boolean not null default true,
   repeat_interval_minutes integer not null default 60
-    check (repeat_interval_minutes in (0, 30, 60, 120)),
+    check (repeat_interval_minutes = 0 or repeat_interval_minutes between 5 and 720),
   created_at timestamptz not null default now()
 );
 
@@ -192,15 +192,24 @@ select cron.schedule(
 );
 
 -- ---------------------------------------------------------------------------
--- Repeat-interval reminders (existing projects: supabase/repeat-interval.sql)
--- 0 = never repeat, 30/60/120 = repeat every that many minutes until done.
+-- Repeat-interval reminders (existing projects: supabase/repeat-interval.sql,
+-- then supabase/custom-interval.sql for custom values)
+-- 0 = never repeat; otherwise repeat every that many minutes (5-720,
+-- presets 30/60/120 or a custom value) until done.
 -- ---------------------------------------------------------------------------
 
 alter table public.habits
   add column if not exists repeat_interval_minutes integer not null default 60
-  check (repeat_interval_minutes in (0, 30, 60, 120));
+  check (repeat_interval_minutes = 0 or repeat_interval_minutes between 5 and 720);
 
 update public.habits
 set repeat_interval_minutes = 0
 where repeat_if_missed = false
   and repeat_interval_minutes <> 0;
+
+-- Custom repeat intervals: widen the original preset-only check.
+alter table public.habits
+  drop constraint if exists habits_repeat_interval_minutes_check;
+alter table public.habits
+  add constraint habits_repeat_interval_minutes_check
+  check (repeat_interval_minutes = 0 or repeat_interval_minutes between 5 and 720);
