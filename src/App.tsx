@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Analytics from './components/Analytics';
 import AuthScreen from './components/AuthScreen';
 import Awards from './components/Awards';
 import CalendarView from './components/CalendarView';
 import Dashboard from './components/Dashboard';
 import HabitForm, { type HabitDraft } from './components/HabitForm';
-import ReminderBanner from './components/ReminderBanner';
 import Settings from './components/Settings';
 import { getCurrentUser, onAuthChange, signOut } from './lib/auth';
-import { isScheduledOn, todayKey } from './lib/dates';
+import { todayKey } from './lib/dates';
 import { store } from './lib/store';
 import {
-  normalizeRepeatInterval,
   type AppData,
   type Habit,
   type SessionUser,
@@ -34,18 +32,6 @@ interface FormState {
   starter: StarterIdea | null;
 }
 
-function snoozeKey(userId: string): string {
-  return `habitflow:snoozes:${userId}`;
-}
-
-function readSnoozes(userId: string): Record<string, number> {
-  try {
-    return JSON.parse(localStorage.getItem(snoozeKey(userId)) ?? '{}') as Record<string, number>;
-  } catch {
-    return {};
-  }
-}
-
 export default function App() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -53,9 +39,6 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('dashboard');
   const [form, setForm] = useState<FormState | null>(null);
-  const [now, setNow] = useState(() => new Date());
-  const [snoozes, setSnoozes] = useState<Record<string, number>>({});
-  const notifiedRef = useRef<Set<string>>(new Set());
 
   // --- Auth session ---------------------------------------------------------
   useEffect(() => {
@@ -86,7 +69,6 @@ export default function App() {
     }
     let cancelled = false;
     setLoadError(null);
-    setSnoozes(readSnoozes(user.id));
     store
       .load(user)
       .then((d) => {
@@ -110,12 +92,6 @@ export default function App() {
     else root.setAttribute('data-theme', theme);
   }, [theme]);
 
-  // --- Reminder clock ---------------------------------------------------------
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 20_000);
-    return () => window.clearInterval(id);
-  }, []);
-
   const doneByHabit = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const log of data?.logs ?? []) {
@@ -128,46 +104,6 @@ export default function App() {
     }
     return map;
   }, [data]);
-
-  const dueReminders = useMemo(() => {
-    if (!data || !data.settings.notifications_enabled) return [];
-    const today = todayKey();
-    const nowMinutes = now.getHours() * 60 + now.getMinutes();
-    return data.habits.filter((habit) => {
-      if (!habit.reminder_enabled || !habit.reminder_time) return false;
-      if (!isScheduledOn(habit, today)) return false;
-      if (doneByHabit.get(habit.id)?.has(today)) return false;
-      const [h, m] = habit.reminder_time.split(':').map(Number);
-      const reminderMinutes = (h ?? 0) * 60 + (m ?? 0);
-      if (nowMinutes < reminderMinutes) return false;
-      // Non-repeating reminders only nag for an hour after the set time;
-      // repeating ones stay due until the habit is marked done.
-      if (normalizeRepeatInterval(habit) === 0 && nowMinutes > reminderMinutes + 60) return false;
-      const snoozedUntil = snoozes[`${habit.id}:${today}`] ?? 0;
-      return Date.now() >= snoozedUntil;
-    });
-  }, [data, doneByHabit, now, snoozes]);
-
-  // Fire a browser notification once per habit per day when it becomes due.
-  useEffect(() => {
-    if (!data?.settings.notifications_enabled) return;
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
-    const today = todayKey();
-    for (const habit of dueReminders) {
-      const key = `${habit.id}:${today}`;
-      if (!notifiedRef.current.has(key)) {
-        notifiedRef.current.add(key);
-        try {
-          new Notification(`${habit.icon} Time for ${habit.title}!`, {
-            body: habit.description || 'Open HabitFlow to mark it done.',
-            tag: key,
-          });
-        } catch {
-          /* Notifications are best-effort. */
-        }
-      }
-    }
-  }, [dueReminders, data]);
 
   // --- Mutations --------------------------------------------------------------
   const toggleOnDate = useCallback(
@@ -243,21 +179,6 @@ export default function App() {
     await store.saveSettings(settings);
   }, []);
 
-  const remindLater = useCallback(
-    (habit: Habit) => {
-      if (!user) return;
-      const key = `${habit.id}:${todayKey()}`;
-      const interval = normalizeRepeatInterval(habit);
-      const snoozeMinutes = interval > 0 ? interval : 30;
-      const next = { ...snoozes, [key]: Date.now() + snoozeMinutes * 60 * 1000 };
-      setSnoozes(next);
-      localStorage.setItem(snoozeKey(user.id), JSON.stringify(next));
-      // Allow a fresh notification after the snooze expires.
-      notifiedRef.current.delete(key);
-    },
-    [user, snoozes],
-  );
-
   const handleSignOut = useCallback(async () => {
     await signOut();
     setUser(null);
@@ -306,21 +227,6 @@ export default function App() {
   return (
     <div className="app-shell">
       <div className="app-content">
-        {dueReminders.length > 0 && (
-          <div className="reminder-stack">
-            <ReminderBanner
-              habit={dueReminders[0]}
-              onMarkDone={(habit) => void toggleOnDate(habit, todayKey(), true)}
-              onRemindLater={remindLater}
-            />
-            {dueReminders.length > 1 && (
-              <p className="muted reminder-more">
-                +{dueReminders.length - 1} more reminder{dueReminders.length > 2 ? 's' : ''} waiting
-              </p>
-            )}
-          </div>
-        )}
-
         {tab === 'dashboard' && (
           <Dashboard
             displayName={data.settings.display_name}

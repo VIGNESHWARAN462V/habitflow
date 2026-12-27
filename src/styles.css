@@ -415,29 +415,6 @@ legend { font-weight: 600; padding: 0; margin-bottom: 8px; }
 }
 .starter-card .muted { font-size: 13px; }
 
-/* ---------- Reminder banner ---------- */
-
-.reminder-stack { margin-bottom: 16px; }
-.reminder-banner {
-  background: linear-gradient(135deg, var(--accent), #9333ea);
-  color: #fff;
-  border-radius: var(--radius);
-  padding: 16px;
-  display: grid;
-  gap: 12px;
-  box-shadow: var(--shadow);
-}
-.reminder-text { display: grid; gap: 3px; }
-.reminder-text span { opacity: 0.92; font-size: 14px; }
-.reminder-actions { display: flex; gap: 10px; flex-wrap: wrap; }
-.reminder-actions .btn-primary { background: #fff; color: var(--accent); }
-.reminder-actions .btn-ghost {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.4);
-  color: #fff;
-}
-.reminder-more { margin: 8px 4px 0; font-size: 13px; font-weight: 600; }
-
 /* ---------- Modal / habit form ---------- */
 
 .modal-backdrop {
