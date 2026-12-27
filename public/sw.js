@@ -1,7 +1,7 @@
 /* HabitFlow service worker: cache-first app shell for installability and
    offline starts. Only same-origin GET requests are cached; API/auth
    traffic (Supabase) always goes to the network. */
-const CACHE = 'habitflow-v1';
+const CACHE = 'habitflow-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -41,5 +41,46 @@ self.addEventListener('fetch', (event) => {
       // Stale-while-revalidate: instant shell, fresh copy next visit.
       return cached || network;
     }),
+  );
+});
+
+/* --- Web Push: real reminders even when the app is closed -------------
+   The send-reminders Edge Function sends a JSON payload:
+   { title, body, url, habitId }. Tagging per habit means a repeat
+   reminder replaces the earlier one instead of stacking. */
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { body: event.data ? event.data.text() : '' };
+  }
+  const title = payload.title || 'HabitFlow reminder 🌱';
+  const options = {
+    body: payload.body || 'Time for your habit. Small steps create big changes.',
+    icon: './icons/icon.svg',
+    badge: './icons/icon.svg',
+    tag: payload.habitId ? `habit-${payload.habitId}` : 'habitflow-reminder',
+    renotify: true,
+    data: { url: payload.url || './', habitId: payload.habitId || null },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || './';
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clients) => {
+        for (const client of clients) {
+          if ('focus' in client) {
+            if ('navigate' in client) client.navigate(targetUrl).catch(() => {});
+            return client.focus();
+          }
+        }
+        return self.clients.openWindow(targetUrl);
+      }),
   );
 });
