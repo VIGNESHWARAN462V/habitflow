@@ -1,0 +1,77 @@
+name: Build iOS (unsigned verification)
+
+# Verifies the iOS app compiles on every push to main and produces an
+# UNSIGNED .ipa artifact. An unsigned IPA cannot be installed on a real
+# iPhone — App Store / TestFlight distribution needs an Apple Developer
+# account, signing certificate and provisioning profile. Full steps are in
+# docs/NATIVE.md ("Publish on the Apple App Store later").
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # ios/ is not committed: Capacitor generates it, then
+      # scripts/prepare-native.mjs applies plist/icon/alarm-sound setup.
+      - name: Generate iOS project, customise, and sync Capacitor
+        run: |
+          npm run build:native
+          npx cap add ios
+          node scripts/prepare-native.mjs ios
+          npx cap sync ios
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_VAPID_PUBLIC_KEY: ${{ vars.VITE_VAPID_PUBLIC_KEY }}
+
+      - name: Build for simulator (unsigned, verifies compilation)
+        run: |
+          xcodebuild build \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Archive for device (unsigned) and package IPA
+        run: |
+          xcodebuild archive \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/HabitFlow.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO
+          mkdir -p "$RUNNER_TEMP/Payload" out
+          cp -R "$RUNNER_TEMP/HabitFlow.xcarchive/Products/Applications/App.app" "$RUNNER_TEMP/Payload/"
+          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/out/HabitFlow-unsigned.ipa" Payload)
+          ls -lh out
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: habitflow-ios-unsigned-${{ github.run_number }}
+          path: out/
