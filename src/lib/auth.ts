@@ -16,6 +16,39 @@ import type { SessionUser } from './types';
 
 export const DEMO_MODE = !isSupabaseConfigured;
 
+/**
+ * Password policy (client-side; mirror it in the Supabase dashboard —
+ * Authentication → Providers → Email → minimum password length 8, and
+ * enable leaked-password protection where available. See
+ * docs/SECURITY.md). Applied at sign-up only, so existing accounts with
+ * older passwords can still sign in.
+ */
+export function validatePassword(password: string): string | null {
+  if (password.length < 8) return 'Password must be at least 8 characters.';
+  if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+    return 'Password must contain at least one letter and one number.';
+  }
+  return null;
+}
+
+/**
+ * Where Supabase should send users after they tap the confirmation link.
+ * On the web/PWA that's this app's own URL (must be in the Supabase
+ * redirect allow-list; the Site URL already points at the GitHub Pages
+ * deployment). Inside the native apps the WebView origin is not a real
+ * URL, so omit it and let Supabase use the Site URL — the user confirms
+ * in their browser, then signs in in the app.
+ */
+function emailRedirectTo(): string | undefined {
+  const { protocol, origin, pathname } = window.location;
+  if (protocol !== 'https:' && protocol !== 'http:') return undefined;
+  const capacitor = (
+    window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }
+  ).Capacitor;
+  if (capacitor?.isNativePlatform?.()) return undefined;
+  return `${origin}${pathname}`;
+}
+
 // ---------------------------------------------------------------------------
 // Local demo accounts
 // ---------------------------------------------------------------------------
@@ -89,18 +122,36 @@ export function onAuthChange(cb: (user: SessionUser | null) => void): () => void
   return () => data.subscription.unsubscribe();
 }
 
-export async function signUp(email: string, password: string): Promise<SessionUser> {
+export interface SignUpResult {
+  /** Set when sign-up also created a session (email confirmation off, or
+   *  demo mode). Null when the user must confirm their email first. */
+  user: SessionUser | null;
+  needsEmailConfirmation: boolean;
+}
+
+export async function signUp(email: string, password: string): Promise<SignUpResult> {
   const cleanEmail = email.trim().toLowerCase();
+  const policyError = validatePassword(password);
+  if (policyError) throw new Error(policyError);
   if (supabase) {
-    const { data, error } = await supabase.auth.signUp({ email: cleanEmail, password });
+    const { data, error } = await supabase.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: { emailRedirectTo: emailRedirectTo() },
+    });
     if (error) throw new Error(error.message);
     if (!data.user) throw new Error('Sign-up failed. Please try again.');
     if (!data.session) {
-      throw new Error(
-        'Account created. Please confirm your email, then sign in.',
-      );
+      // Email confirmation is ON: account exists but no session until the
+      // user taps the link in their inbox. (Supabase also returns this
+      // shape for an already-registered email, to avoid account
+      // enumeration — the UI wording covers both.)
+      return { user: null, needsEmailConfirmation: true };
     }
-    return { id: data.user.id, email: data.user.email ?? cleanEmail };
+    return {
+      user: { id: data.user.id, email: data.user.email ?? cleanEmail },
+      needsEmailConfirmation: false,
+    };
   }
 
   const accounts = readAccounts();
@@ -119,7 +170,18 @@ export async function signUp(email: string, password: string): Promise<SessionUs
   writeAccounts(accounts);
   const user = { id: account.id, email: account.email };
   localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-  return user;
+  return { user, needsEmailConfirmation: false };
+}
+
+/** Resend the sign-up confirmation email (Supabase only). */
+export async function resendConfirmation(email: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: email.trim().toLowerCase(),
+    options: { emailRedirectTo: emailRedirectTo() },
+  });
+  if (error) throw new Error(error.message);
 }
 
 export async function signIn(email: string, password: string): Promise<SessionUser> {
@@ -129,7 +191,14 @@ export async function signIn(email: string, password: string): Promise<SessionUs
       email: cleanEmail,
       password,
     });
-    if (error) throw new Error(error.message);
+    if (error) {
+      if (/email not confirmed/i.test(error.message)) {
+        throw new Error(
+          'Please confirm your email first — check your inbox for the confirmation link, or resend it below.',
+        );
+      }
+      throw new Error(error.message);
+    }
     return { id: data.user.id, email: data.user.email ?? cleanEmail };
   }
 
