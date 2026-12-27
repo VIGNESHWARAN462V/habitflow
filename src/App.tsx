@@ -10,6 +10,7 @@ import Settings from './components/Settings';
 import { isAlarmEnabled, stopAlarm, unlockAlarm } from './lib/alarm';
 import { getCurrentUser, onAuthChange, signOut } from './lib/auth';
 import { isScheduledOn, todayKey } from './lib/dates';
+import { cancelNativeAlarms, onNativeResume, syncNativeAlarms } from './lib/nativeAlarm';
 import { store } from './lib/store';
 import {
   normalizeRepeatInterval,
@@ -336,8 +337,22 @@ export default function App() {
     await store.saveSettings(settings);
   }, []);
 
+  // --- Native alarm notifications (Android/iOS app only; no-op on web) ----
+  // Rebuild the lock-screen alarm schedule whenever habits, completions or
+  // the notifications setting change, and again on app resume so the
+  // 7-day window rolls forward. Marking a habit done cancels its
+  // remaining repeats today via the same sync.
+  useEffect(() => {
+    if (!data) return;
+    const sync = () =>
+      void syncNativeAlarms(data.habits, doneByHabit, data.settings.notifications_enabled);
+    sync();
+    return onNativeResume(sync);
+  }, [data, doneByHabit]);
+
   const handleSignOut = useCallback(async () => {
     stopAlarm();
+    void cancelNativeAlarms();
     setAlarm(null);
     await signOut();
     setUser(null);

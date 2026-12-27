@@ -14,7 +14,12 @@ createRoot(document.getElementById('root') as HTMLElement).render(
 // check for updates on load and whenever the app returns to foreground,
 // activate waiting workers, and reload once when a new worker takes over
 // (but not on first install, when there was no previous controller).
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+// No service worker inside the native Capacitor apps: assets are bundled
+// locally and updates ship with the app, so a SW would only serve stale code.
+const isNativeShell =
+  typeof window !== 'undefined' &&
+  Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
+if (import.meta.env.PROD && !isNativeShell && 'serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
