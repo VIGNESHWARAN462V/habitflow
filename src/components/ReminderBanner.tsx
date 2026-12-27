@@ -1,5 +1,5 @@
 import { formatTime } from '../lib/dates';
-import type { Habit } from '../lib/types';
+import { normalizeRepeatInterval, repeatIntervalLabel, type Habit } from '../lib/types';
 
 interface Props {
   habit: Habit;
@@ -9,6 +9,7 @@ interface Props {
 
 /** Smart in-app reminder shown when a habit's reminder time has passed. */
 export default function ReminderBanner({ habit, onMarkDone, onRemindLater }: Props) {
+  const interval = normalizeRepeatInterval(habit);
   return (
     <div className="reminder-banner" role="alert">
       <div className="reminder-text">
@@ -25,7 +26,7 @@ export default function ReminderBanner({ habit, onMarkDone, onRemindLater }: Pro
           Mark done
         </button>
         <button type="button" className="btn-ghost" onClick={() => onRemindLater(habit)}>
-          Remind later
+          {interval > 0 ? `Remind again in ${repeatIntervalLabel(interval)}` : 'Remind later'}
         </button>
       </div>
     </div>

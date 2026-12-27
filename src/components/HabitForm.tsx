@@ -4,8 +4,11 @@ import {
   CATEGORIES,
   HABIT_COLORS,
   HABIT_ICONS,
+  REPEAT_INTERVAL_OPTIONS,
+  normalizeRepeatInterval,
   type Frequency,
   type Habit,
+  type RepeatIntervalMinutes,
   type StarterIdea,
 } from '../lib/types';
 
@@ -21,6 +24,7 @@ export interface HabitDraft {
   reminder_time: string | null;
   reminder_enabled: boolean;
   repeat_if_missed: boolean;
+  repeat_interval_minutes: RepeatIntervalMinutes;
 }
 
 interface Props {
@@ -50,7 +54,9 @@ export default function HabitForm({ habit, starter, onSave, onDelete, onClose }:
   const [reminderTime, setReminderTime] = useState(
     habit?.reminder_time ?? starter?.reminder_time ?? '09:00',
   );
-  const [repeatIfMissed, setRepeatIfMissed] = useState(habit?.repeat_if_missed ?? true);
+  const [repeatInterval, setRepeatInterval] = useState<RepeatIntervalMinutes>(
+    habit ? normalizeRepeatInterval(habit) : 60,
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -82,7 +88,8 @@ export default function HabitForm({ habit, starter, onSave, onDelete, onClose }:
         start_date: startDate,
         reminder_time: reminderEnabled ? reminderTime : null,
         reminder_enabled: reminderEnabled,
-        repeat_if_missed: repeatIfMissed,
+        repeat_if_missed: repeatInterval > 0,
+        repeat_interval_minutes: repeatInterval,
       });
       onClose();
     } catch (err) {
@@ -248,13 +255,23 @@ export default function HabitForm({ habit, starter, onSave, onDelete, onClose }:
                     required
                   />
                 </label>
-                <label className="switch-row">
-                  <span>Repeat reminder if missed</span>
-                  <input
-                    type="checkbox"
-                    checked={repeatIfMissed}
-                    onChange={(e) => setRepeatIfMissed(e.target.checked)}
-                  />
+                <label>
+                  Repeat reminder
+                  <select
+                    value={repeatInterval}
+                    onChange={(e) =>
+                      setRepeatInterval(Number(e.target.value) as RepeatIntervalMinutes)
+                    }
+                  >
+                    {REPEAT_INTERVAL_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="optional">
+                    Keeps reminding until you mark it done.
+                  </span>
                 </label>
               </>
             )}
