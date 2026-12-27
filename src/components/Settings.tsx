@@ -1,5 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DEMO_MODE } from '../lib/auth';
+import {
+  getPushState,
+  subscribeToPush,
+  unsubscribeFromPush,
+  type PushState,
+} from '../lib/push';
 import type { SessionUser, Theme, UserSettings } from '../lib/types';
 
 interface Props {
@@ -15,6 +21,42 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(
     'Notification' in window ? Notification.permission : 'unsupported',
   );
+  const [pushState, setPushState] = useState<PushState | 'loading'>('loading');
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getPushState()
+      .then((state) => {
+        if (!cancelled) setPushState(state);
+      })
+      .catch(() => {
+        if (!cancelled) setPushState('unsupported');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function togglePush() {
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      const next =
+        pushState === 'subscribed'
+          ? await unsubscribeFromPush(user.id)
+          : await subscribeToPush(user.id);
+      setPushState(next);
+      if ('Notification' in window) setPermission(Notification.permission);
+      if (next === 'subscribed') await update({ notifications_enabled: true });
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      setPushState(await getPushState().catch(() => 'unsupported' as PushState));
+    } finally {
+      setPushBusy(false);
+    }
+  }
 
   async function update(patch: Partial<UserSettings>) {
     await onSave({ ...settings, ...patch });
@@ -68,14 +110,46 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
           {permission === 'unsupported'
             ? 'This browser does not support notifications. In-app reminder banners will still appear.'
             : permission === 'granted'
-              ? 'Browser notifications are allowed. Reminders fire while HabitFlow is open.'
+              ? 'Browser notifications are allowed. With push enabled below, reminders also arrive when HabitFlow is closed.'
               : permission === 'denied'
                 ? 'Browser notifications are blocked in your browser settings. In-app banners will still appear.'
-                : 'Allow browser notifications so reminders can pop up while HabitFlow is open.'}
+                : 'Allow browser notifications so reminders can pop up, and enable push below for reminders when the app is closed.'}
         </p>
         {permission === 'default' && (
           <button type="button" className="btn-ghost" onClick={requestPermission}>
             Allow notifications
+          </button>
+        )}
+
+        <h3 className="card-subtitle">Push notifications</h3>
+        <p className="muted">
+          {pushState === 'loading'
+            ? 'Checking push notification status…'
+            : pushState === 'subscribed'
+              ? 'Push is on for this device. Habit reminders will arrive at their set time, even when HabitFlow is closed.'
+              : pushState === 'demo'
+                ? 'Push notifications need a real Supabase account, so they are not available in demo mode.'
+                : pushState === 'ios-install-required'
+                  ? 'On iPhone, push works only from the installed app: tap Share → Add to Home Screen, open HabitFlow from your Home Screen, then enable push here. (Requires iOS 16.4 or later.)'
+                  : pushState === 'unsupported'
+                    ? 'This browser does not support push notifications. Try Chrome on Android, or add HabitFlow to your Home Screen on iPhone (iOS 16.4+).'
+                    : pushState === 'denied'
+                      ? 'Notifications are blocked for HabitFlow. Allow them in your browser or phone settings, then come back here.'
+                      : 'Turn on push to get habit reminders at their set time, even when HabitFlow is closed. On iPhone, add HabitFlow to your Home Screen first.'}
+        </p>
+        {pushError && <p className="muted">{pushError}</p>}
+        {(pushState === 'default' || pushState === 'not-subscribed' || pushState === 'subscribed') && (
+          <button
+            type="button"
+            className={pushState === 'subscribed' ? 'btn-ghost' : 'btn-primary'}
+            onClick={() => void togglePush()}
+            disabled={pushBusy}
+          >
+            {pushBusy
+              ? 'Please wait…'
+              : pushState === 'subscribed'
+                ? 'Disable push on this device'
+                : 'Enable push notifications'}
           </button>
         )}
       </div>
