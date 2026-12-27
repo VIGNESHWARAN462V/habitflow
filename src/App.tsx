@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AlarmOverlay from './components/AlarmOverlay';
 import Analytics from './components/Analytics';
 import AuthScreen from './components/AuthScreen';
 import Awards from './components/Awards';
@@ -6,10 +7,12 @@ import CalendarView from './components/CalendarView';
 import Dashboard from './components/Dashboard';
 import HabitForm, { type HabitDraft } from './components/HabitForm';
 import Settings from './components/Settings';
+import { isAlarmEnabled, stopAlarm, unlockAlarm } from './lib/alarm';
 import { getCurrentUser, onAuthChange, signOut } from './lib/auth';
-import { todayKey } from './lib/dates';
+import { isScheduledOn, todayKey } from './lib/dates';
 import { store } from './lib/store';
 import {
+  normalizeRepeatInterval,
   type AppData,
   type Habit,
   type SessionUser,
@@ -32,6 +35,46 @@ interface FormState {
   starter: StarterIdea | null;
 }
 
+interface AlarmState {
+  habitId: string;
+  /** Unique key for this ring (habit + date + slot) so it rings only once. */
+  slotKey: string;
+  /** HH:MM (24h) shown on the alarm screen. */
+  slotTime: string;
+}
+
+const ALARMED_SLOTS_KEY = 'habitflow:alarmed-slots';
+/** Ring if the app is open within this many minutes after a slot time. */
+const ALARM_WINDOW_MINUTES = 5;
+const SNOOZE_MINUTES = 5;
+
+function readAlarmedSlots(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(ALARMED_SLOTS_KEY);
+    const list = raw ? (JSON.parse(raw) as unknown) : [];
+    return new Set(Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function rememberAlarmedSlot(slotKey: string): void {
+  try {
+    const today = todayKey();
+    // Keep only today's slots so the list never grows unbounded.
+    const kept = [...readAlarmedSlots()].filter((k) => k.includes(`|${today}|`));
+    kept.push(slotKey);
+    window.localStorage.setItem(ALARMED_SLOTS_KEY, JSON.stringify(kept));
+  } catch {
+    // Storage unavailable — the in-memory ref still prevents re-ringing.
+  }
+}
+
+function minutesToHHMM(totalMinutes: number): string {
+  const m = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
 export default function App() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -39,6 +82,11 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('dashboard');
   const [form, setForm] = useState<FormState | null>(null);
+  const [alarm, setAlarm] = useState<AlarmState | null>(null);
+  /** habitId -> epoch ms when a snoozed alarm should ring again. */
+  const snoozesRef = useRef(new Map<string, number>());
+  /** Slots already rung this session (mirrors the localStorage guard). */
+  const alarmedRef = useRef<Set<string> | null>(null);
 
   // --- Auth session ---------------------------------------------------------
   useEffect(() => {
@@ -104,6 +152,90 @@ export default function App() {
     }
     return map;
   }, [data]);
+
+  // --- In-app alarm -----------------------------------------------------------
+  // Browsers only allow sound after a user gesture, so unlock audio on the
+  // first tap anywhere in the app (Settings also has an explicit button).
+  useEffect(() => {
+    const unlock = () => {
+      if (isAlarmEnabled()) void unlockAlarm();
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // Clock check: ring when a scheduled, incomplete habit's reminder slot
+  // arrives while the app is open. Push notifications cover closed-app.
+  useEffect(() => {
+    if (!data || alarm) return;
+    const check = () => {
+      if (!isAlarmEnabled()) return;
+      if (alarmedRef.current === null) alarmedRef.current = readAlarmedSlots();
+      const alarmed = alarmedRef.current;
+      const now = new Date();
+      const today = todayKey();
+      const nowMinutes = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+
+      for (const habit of data.habits) {
+        if (!habit.reminder_enabled || !habit.reminder_time) continue;
+        if (!isScheduledOn(habit, today)) continue;
+        if (doneByHabit.get(habit.id)?.has(today)) continue;
+
+        // Snoozed alarm due again?
+        const snoozeUntil = snoozesRef.current.get(habit.id);
+        if (snoozeUntil !== undefined) {
+          if (now.getTime() >= snoozeUntil) {
+            snoozesRef.current.delete(habit.id);
+            const slotKey = `${habit.id}|${today}|snooze-${snoozeUntil}`;
+            if (!alarmed.has(slotKey)) {
+              alarmed.add(slotKey);
+              rememberAlarmedSlot(slotKey);
+              setAlarm({ habitId: habit.id, slotKey, slotTime: minutesToHHMM(nowMinutes) });
+              return;
+            }
+          }
+          continue; // Still snoozing — don't ring the regular slot meanwhile.
+        }
+
+        const [hRaw, mRaw] = habit.reminder_time.split(':').map(Number);
+        const reminderMinutes = (hRaw ?? 0) * 60 + (mRaw ?? 0);
+        const diff = nowMinutes - reminderMinutes;
+        if (diff < 0) continue;
+        const interval = normalizeRepeatInterval(habit);
+        const slotIndex = interval > 0 ? Math.floor(diff / interval) : 0;
+        if (slotIndex > 48) continue; // Same daily repeat cap as push.
+        const slotAge = diff - slotIndex * interval;
+        if (slotAge >= ALARM_WINDOW_MINUTES) continue;
+        const slotKey = `${habit.id}|${today}|${slotIndex}`;
+        if (alarmed.has(slotKey)) continue;
+        alarmed.add(slotKey);
+        rememberAlarmedSlot(slotKey);
+        setAlarm({
+          habitId: habit.id,
+          slotKey,
+          slotTime: minutesToHHMM(reminderMinutes + slotIndex * interval),
+        });
+        return; // One alarm at a time; the next check queues any others.
+      }
+    };
+    check();
+    const timer = window.setInterval(check, 15_000);
+    return () => window.clearInterval(timer);
+  }, [data, doneByHabit, alarm]);
+
+  const alarmHabit = alarm ? data?.habits.find((h) => h.id === alarm.habitId) ?? null : null;
+
+  // If the habit was deleted/completed while ringing, stop.
+  useEffect(() => {
+    if (alarm && data && (!alarmHabit || doneByHabit.get(alarm.habitId)?.has(todayKey()))) {
+      stopAlarm();
+      setAlarm(null);
+    }
+  }, [alarm, alarmHabit, data, doneByHabit]);
 
   // --- Mutations --------------------------------------------------------------
   const toggleOnDate = useCallback(
@@ -180,10 +312,34 @@ export default function App() {
   }, []);
 
   const handleSignOut = useCallback(async () => {
+    stopAlarm();
+    setAlarm(null);
     await signOut();
     setUser(null);
     setData(null);
     setTab('dashboard');
+  }, []);
+
+  const handleAlarmMarkDone = useCallback(() => {
+    if (!alarmHabit) return;
+    stopAlarm();
+    snoozesRef.current.delete(alarmHabit.id);
+    setAlarm(null);
+    void toggleOnDate(alarmHabit, todayKey(), true);
+  }, [alarmHabit, toggleOnDate]);
+
+  const handleAlarmSnooze = useCallback(() => {
+    if (!alarmHabit) return;
+    stopAlarm();
+    snoozesRef.current.set(alarmHabit.id, Date.now() + SNOOZE_MINUTES * 60_000);
+    setAlarm(null);
+  }, [alarmHabit]);
+
+  const handleAlarmDismiss = useCallback(() => {
+    // Slot was already recorded as alarmed, so it won't ring again today;
+    // a later repeat-interval slot still can.
+    stopAlarm();
+    setAlarm(null);
   }, []);
 
   // --- Render -------------------------------------------------------------------
@@ -272,6 +428,16 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {alarm && alarmHabit && (
+        <AlarmOverlay
+          habit={alarmHabit}
+          slotTime={alarm.slotTime}
+          onMarkDone={handleAlarmMarkDone}
+          onSnooze={handleAlarmSnooze}
+          onDismiss={handleAlarmDismiss}
+        />
+      )}
 
       {form && (
         <HabitForm
