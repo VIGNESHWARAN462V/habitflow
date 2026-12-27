@@ -23,17 +23,17 @@ in a clearly-labelled local **demo mode**.
 - **Create / edit / delete habits** — title, description, emoji icon picker,
   colour, category, frequency (daily / weekdays / custom days), start date,
   reminder time with enable toggle and a **Repeat reminder** interval
-  (Don't repeat / every 30 minutes / **every 1 hour** / every 2 hours).
-- **Smart reminders + real push notifications** — when a habit's reminder
-  time passes and it isn't done, an in-app banner appears with **Mark
-  done** / **Remind again in …** (snoozes by the habit's repeat
-  interval). With push enabled in Settings, a real Web Push notification
-  also arrives at the reminder time **even when the app is closed**
-  (sent by a Supabase Edge Function on a per-minute cron, in each user's
-  timezone). Reminders then **keep repeating at the chosen interval —
-  every 30 minutes, 1 hour (default) or 2 hours — until the habit is
-  marked done** (max 12 repeats a day, stopping at midnight), or not at
-  all if set to "Don't repeat".
+  (Don't repeat / every 30 minutes / **every 1 hour** / every 2 hours /
+  **Custom…** — any value from 5 to 720 minutes, e.g. 45 or 90).
+- **Push notification reminders** — set a reminder time manually on each
+  habit; with push enabled in Settings, a real Web Push notification
+  arrives at that time **even when the app is closed** (sent by a
+  Supabase Edge Function on a per-minute cron, in each user's timezone).
+  There is no in-app reminder banner — reminders come only as
+  notifications. They **keep repeating at the chosen interval — every
+  30 minutes, 1 hour (default), 2 hours, or a custom interval you set
+  (5–720 minutes) — until the habit is marked done** (max 48 repeats a
+  day, stopping at midnight), or not at all if set to "Don't repeat".
 - **Streaks** — current and longest streak per habit, counting only
   scheduled days.
 - **Calendar** — monthly history (all done / some done / missed) with
@@ -142,8 +142,10 @@ sender. One-time setup:
    `reminder_sends` tables, adds `user_settings.timezone`, and schedules
    a `pg_cron` job that calls the function every minute. On an existing
    project, also run [`supabase/repeat-interval.sql`](supabase/repeat-interval.sql)
-   once to add the `habits.repeat_interval_minutes` column (new projects
-   get it from `schema.sql`).
+   once to add the `habits.repeat_interval_minutes` column, then
+   [`supabase/custom-interval.sql`](supabase/custom-interval.sql) once to
+   allow custom repeat values (5–720 minutes) instead of presets only
+   (new projects get both from `schema.sql`).
 
 **For users:** open HabitFlow → **Settings → Push notifications → Enable
 push notifications** and allow notifications. On **iPhone/iPad** (iOS
@@ -157,12 +159,11 @@ that device's subscription.
 
 ```
 src/
-  App.tsx                 App shell: auth gate, tabs, reminder engine
+  App.tsx                 App shell: auth gate, tabs
   components/
     AuthScreen.tsx        Sign in / create account
     Dashboard.tsx         Greeting, progress ring, today's habits, starters
     HabitForm.tsx         Create/edit habit modal
-    ReminderBanner.tsx    Smart reminder (Mark done / Remind later)
     CalendarView.tsx      Monthly history + backfill
     Analytics.tsx         Weekly/monthly stats, chart, insights
     Awards.tsx            Badges, points, levels, streaks
@@ -177,6 +178,7 @@ src/
 supabase/schema.sql       Tables + Row Level Security policies
 supabase/push-setup.sql   Push tables + per-minute cron (existing projects)
 supabase/repeat-interval.sql  Repeat-interval column (existing projects)
+supabase/custom-interval.sql  Custom repeat values 5-720 min (existing projects)
 supabase/functions/send-reminders/  Edge Function that sends push reminders
 .github/workflows/deploy.yml  GitHub Pages deployment
 public/                   PWA manifest, service worker, icons
@@ -185,8 +187,9 @@ public/                   PWA manifest, service worker, icons
 ## Limitations
 
 - **Push needs the one-time setup above** (VAPID keys, Edge Function,
-  cron). Without it — or in demo mode — reminders only fire while the app
-  is open (in-app banner + browser notification). On iOS, push requires
+  cron). Without it — or in demo mode — no reminders are sent, since
+  reminders come only as push notifications (there is no in-app banner).
+  On iOS, push requires
   iOS 16.4+ and the app installed to the Home Screen; each device must
   enable push separately in Settings.
 - **Demo mode is not secure storage.** Salted SHA-256 in localStorage is
