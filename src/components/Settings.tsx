@@ -33,6 +33,7 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
   const [pushError, setPushError] = useState<string | null>(null);
   const [alarmOn, setAlarmOn] = useState(isAlarmEnabled());
   const [alarmReady, setAlarmReady] = useState(isAlarmUnlocked());
+  const [alarmBlocked, setAlarmBlocked] = useState(false);
   const [alarmTesting, setAlarmTesting] = useState(false);
 
   useEffect(() => {
@@ -71,7 +72,10 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
   function toggleAlarm(enabled: boolean) {
     setAlarmOn(enabled);
     setAlarmEnabled(enabled);
-    if (!enabled) stopAlarm();
+    if (!enabled) {
+      setAlarmBlocked(false);
+      stopAlarm();
+    }
   }
 
   async function enableAndTestAlarm() {
@@ -79,6 +83,7 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
     setAlarmTesting(true);
     const unlocked = await playTestAlarm(2000);
     setAlarmReady(unlocked);
+    setAlarmBlocked(!unlocked);
     window.setTimeout(() => setAlarmTesting(false), 2000);
   }
 
@@ -184,30 +189,51 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
         )}
 
         <h3 className="card-subtitle">Alarm sound (in-app) ⏰</h3>
+        <p className={`alarm-status ${alarmOn ? 'is-on' : 'is-off'}`} role="status">
+          <span className="status-dot" aria-hidden="true" />
+          {alarmOn ? 'Alarm is ON' : 'Alarm is OFF'}
+        </p>
         <label className="switch-row">
           <span>Ring alarm when app is open</span>
-          <input
-            type="checkbox"
-            checked={alarmOn}
-            onChange={(e) => toggleAlarm(e.target.checked)}
-          />
+          <span className="switch-control">
+            <span className={`switch-state ${alarmOn ? 'is-on' : 'is-off'}`}>
+              {alarmOn ? 'ON' : 'OFF'}
+            </span>
+            <input
+              type="checkbox"
+              checked={alarmOn}
+              onChange={(e) => toggleAlarm(e.target.checked)}
+              aria-label={`Ring alarm when app is open, currently ${alarmOn ? 'on' : 'off'}`}
+            />
+          </span>
         </label>
         <p className="muted">
           You get both: when HabitFlow is <strong>open</strong>, a full-screen alarm rings with
           sound and vibration at the habit's reminder time (Mark done / Snooze 5 min /
           Dismiss). When the app is <strong>closed</strong>, you get the push notification
           above instead — iPhone web apps can't ring a true alarm while closed.
-          {alarmOn && alarmReady
-            ? ' Alarm sound is enabled on this device ✓'
-            : ' Tap the button once so this device allows alarm sound.'}
         </p>
+        {alarmOn && alarmReady && (
+          <p className="alarm-confirm" role="status">
+            ✓ Alarm sound is enabled on this device
+          </p>
+        )}
+        {alarmBlocked && !alarmReady && (
+          <p className="alarm-blocked" role="alert">
+            Sound blocked — tap the button again and check silent mode / volume.
+          </p>
+        )}
         <button
           type="button"
           className={alarmOn && alarmReady ? 'btn-ghost' : 'btn-primary'}
           onClick={() => void enableAndTestAlarm()}
           disabled={alarmTesting}
         >
-          {alarmTesting ? '🔔 Ringing…' : 'Enable alarm sound & test'}
+          {alarmTesting
+            ? '🔔 Ringing…'
+            : alarmOn && alarmReady
+              ? '✓ Alarm sound enabled — tap to test again'
+              : 'Enable alarm sound & test'}
         </button>
       </div>
 
