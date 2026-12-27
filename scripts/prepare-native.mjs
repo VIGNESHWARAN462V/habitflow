@@ -347,6 +347,13 @@ function prepareAndroid() {
     write(gradlePath, gradle);
   } else log('app/build.gradle already customised');
 
+  // Gradle wrapper: Capacitor template ships 9.8.2 but current Android
+  // Gradle Plugin requires >= 9.9.1 (CI failure 2026-12-27).
+  const wrapperPath = 'android/gradle/wrapper/gradle-wrapper.properties';
+  const wrapper = read(wrapperPath);
+  const bumped = wrapper.replace(/gradle-[0-9.]+-(all|bin)\.zip/, 'gradle-9.9.1-$1.zip');
+  if (bumped !== wrapper) write(wrapperPath, bumped);
+
   // 3. Alarm sound + notification small icon
   copy('resources/alarm.wav', 'android/app/src/main/res/raw/alarm.wav');
   write('android/app/src/main/res/drawable/ic_stat_icon.xml', IC_STAT_ICON);
