@@ -192,6 +192,13 @@ public/                   PWA manifest, service worker, icons
   On iOS, push requires
   iOS 16.4+ and the app installed to the Home Screen; each device must
   enable push separately in Settings.
+- **Reminders are alarm-like, not a real alarm.** Notifications use a
+  strong vibration pattern, stay on screen until opened
+  (`requireInteraction`), and are sent with high urgency. Android honours
+  the vibration pattern; iOS ignores it and uses the phone's notification
+  sound/vibration settings — web apps cannot play a custom alarm sound or
+  override silent/Focus modes on iPhone. For a true alarm, pair HabitFlow
+  with the phone's Clock alarm.
 - **Demo mode is not secure storage.** Salted SHA-256 in localStorage is
   fine for a demo, but anyone with the device/browser profile can read the
   data. Use Supabase for real users.
