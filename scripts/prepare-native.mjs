@@ -274,8 +274,8 @@ const SIGNING_AND_BUILD_TYPES = `    // Release signing for Google Play / direct
     buildTypes {
         release {
             def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-            signingConfig (keystorePath && file(keystorePath).exists()) ? signingConfigs.release : signingConfigs.debug
-            minifyEnabled true
+            signingConfig = (keystorePath && file(keystorePath).exists()) ? signingConfigs.release : signingConfigs.debug
+            minifyEnabled = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }`;
