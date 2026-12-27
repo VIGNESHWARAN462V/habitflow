@@ -22,11 +22,18 @@ in a clearly-labelled local **demo mode**.
   total / completed / remaining counts, and today's habit cards.
 - **Create / edit / delete habits** — title, description, emoji icon picker,
   colour, category, frequency (daily / weekdays / custom days), start date,
-  reminder time with enable toggle and repeat-if-missed.
-- **Smart reminders** — when a habit's reminder time passes and it isn't
-  done, an in-app banner appears with **Mark done** / **Remind later**
-  (30-minute snooze). If the user grants permission, a browser notification
-  fires too. (Reminders fire while the app is open; see Limitations.)
+  reminder time with enable toggle and a **Repeat reminder** interval
+  (Don't repeat / every 30 minutes / **every 1 hour** / every 2 hours).
+- **Smart reminders + real push notifications** — when a habit's reminder
+  time passes and it isn't done, an in-app banner appears with **Mark
+  done** / **Remind again in …** (snoozes by the habit's repeat
+  interval). With push enabled in Settings, a real Web Push notification
+  also arrives at the reminder time **even when the app is closed**
+  (sent by a Supabase Edge Function on a per-minute cron, in each user's
+  timezone). Reminders then **keep repeating at the chosen interval —
+  every 30 minutes, 1 hour (default) or 2 hours — until the habit is
+  marked done** (max 12 repeats a day, stopping at midnight), or not at
+  all if set to "Don't repeat".
 - **Streaks** — current and longest streak per habit, counting only
   scheduled days.
 - **Calendar** — monthly history (all done / some done / missed) with
@@ -35,7 +42,7 @@ in a clearly-labelled local **demo mode**.
   chart, per-habit meters and simple insights.
 - **Achievements** — 3 / 7 / 30-day streak badges, completion milestones,
   points (+10 per completion) and levels.
-- **Settings** — display name, notification toggle + permission, theme
+- **Settings** — display name, notification toggle + push enable/disable, theme
   (system / light / dark), sign out.
 - **Starter ideas** — Morning Exercise, Drink Water, Read 10 Pages, Learn
   JavaScript, Wake Up Early and Sleep Early prefill the create form.
@@ -105,6 +112,47 @@ and fill in the same two values.
 > project. Access control comes from the RLS policies in `schema.sql` —
 > never disable RLS, and never put the `service_role` key in the app.
 
+## Enable real push notifications (reminders when the app is closed)
+
+Push needs Supabase (above) plus a VAPID key pair and a small scheduled
+sender. One-time setup:
+
+1. **Generate VAPID keys** (once, keep the private key secret):
+   `npx web-push generate-vapid-keys`
+2. **Add the public key to the app**: GitHub repo **Settings → Secrets and
+   variables → Actions → Variables** → create `VITE_VAPID_PUBLIC_KEY` with
+   the public key, then re-run the deploy workflow. (For local dev, put it
+   in `.env.local` instead.)
+3. **Deploy the Edge Function** `supabase/functions/send-reminders`:
+   - Dashboard: **Edge Functions → Deploy a new function**, name it
+     `send-reminders`, paste `supabase/functions/send-reminders/index.ts`.
+   - Or CLI: `supabase functions deploy send-reminders`
+4. **Set the function's secrets** (Edge Functions → send-reminders →
+   Secrets, or `supabase secrets set ...`):
+   - `VAPID_PUBLIC_KEY` — same public key as step 2
+   - `VAPID_PRIVATE_KEY` — the private key from step 1 (never commit it)
+   - `VAPID_SUBJECT` — `mailto:you@example.com`
+   - `CRON_SECRET` — a long random string you invent
+   (`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided
+   automatically.)
+5. **Run the database + schedule setup**: open **SQL Editor**, paste
+   [`supabase/push-setup.sql`](supabase/push-setup.sql), replace
+   `<PROJECT_REF>`, `<ANON_KEY>` and `<CRON_SECRET>` (same value as
+   step 4), and run it. This creates the `push_subscriptions` and
+   `reminder_sends` tables, adds `user_settings.timezone`, and schedules
+   a `pg_cron` job that calls the function every minute. On an existing
+   project, also run [`supabase/repeat-interval.sql`](supabase/repeat-interval.sql)
+   once to add the `habits.repeat_interval_minutes` column (new projects
+   get it from `schema.sql`).
+
+**For users:** open HabitFlow → **Settings → Push notifications → Enable
+push notifications** and allow notifications. On **iPhone/iPad** (iOS
+16.4+), push only works from the installed app: tap **Share → Add to Home
+Screen**, open HabitFlow from the Home Screen, then enable push in
+Settings. On Android Chrome it works from the browser or installed app.
+Each device must enable push separately; disabling in Settings removes
+that device's subscription.
+
 ## Project structure
 
 ```
@@ -123,20 +171,24 @@ src/
     auth.ts               Supabase Auth + local demo accounts
     store.ts              Data layer (Supabase or localStorage per user)
     supabase.ts           Client + config detection
+    push.ts               Web Push subscribe/unsubscribe + state
     dates.ts              Scheduling, streaks, completion rates
     types.ts              Types, categories, icons, starter ideas
 supabase/schema.sql       Tables + Row Level Security policies
+supabase/push-setup.sql   Push tables + per-minute cron (existing projects)
+supabase/repeat-interval.sql  Repeat-interval column (existing projects)
+supabase/functions/send-reminders/  Edge Function that sends push reminders
 .github/workflows/deploy.yml  GitHub Pages deployment
 public/                   PWA manifest, service worker, icons
 ```
 
 ## Limitations
 
-- **Reminders need the app open.** Browsers can't reliably wake a closed
-  web app without a push server (Web Push + VAPID + a backend scheduler,
-  e.g. Supabase Edge Functions + `pg_cron`). The in-app banner and browser
-  notification cover the "app open / recently used" case. Adding true push
-  is the natural next step.
+- **Push needs the one-time setup above** (VAPID keys, Edge Function,
+  cron). Without it — or in demo mode — reminders only fire while the app
+  is open (in-app banner + browser notification). On iOS, push requires
+  iOS 16.4+ and the app installed to the Home Screen; each device must
+  enable push separately in Settings.
 - **Demo mode is not secure storage.** Salted SHA-256 in localStorage is
   fine for a demo, but anyone with the device/browser profile can read the
   data. Use Supabase for real users.
