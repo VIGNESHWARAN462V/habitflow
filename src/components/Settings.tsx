@@ -14,6 +14,7 @@ import {
   type PushState,
 } from '../lib/push';
 import { addDays, formatTime, isScheduledOn, todayKey } from '../lib/dates';
+import { isNativeApp, requestNativeAlarmPermission } from '../lib/nativeAlarm';
 import {
   normalizeRepeatInterval,
   type Habit,
@@ -225,42 +226,64 @@ export default function Settings({ user, settings, habits, doneByHabit, onSave, 
           </button>
         )}
 
-        <h3 className="card-subtitle">Push notifications</h3>
-        <p className="muted">
-          {pushState === 'loading'
-            ? 'Checking push notification status…'
-            : pushState === 'subscribed'
-              ? 'Push is on for this device. Habit reminders will arrive at their set time, even when HabitFlow is closed.'
-              : pushState === 'demo'
-                ? 'Push notifications need a real Supabase account, so they are not available in demo mode.'
-                : pushState === 'ios-install-required'
-                  ? 'On iPhone, push works only from the installed app: tap Share → Add to Home Screen, open HabitFlow from your Home Screen, then enable push here. (Requires iOS 16.4 or later.)'
-                  : pushState === 'unsupported'
-                    ? 'This browser does not support push notifications. Try Chrome on Android, or add HabitFlow to your Home Screen on iPhone (iOS 16.4+).'
-                    : pushState === 'denied'
-                      ? 'Notifications are blocked for HabitFlow. Allow them in your browser or phone settings, then come back here.'
-                      : 'Turn on push to get habit reminders at their set time, even when HabitFlow is closed. On iPhone, add HabitFlow to your Home Screen first.'}
-        </p>
-        <p className="muted">
-          Reminders vibrate strongly on Android and stay on screen until you open them. On
-          iPhone, web apps can't play a custom alarm sound — iOS uses your notification sound
-          and vibration settings, so check Settings → Sounds &amp; Haptics and keep HabitFlow
-          notification Sounds on.
-        </p>
-        {pushError && <p className="muted">{pushError}</p>}
-        {(pushState === 'default' || pushState === 'not-subscribed' || pushState === 'subscribed') && (
-          <button
-            type="button"
-            className={pushState === 'subscribed' ? 'btn-ghost' : 'btn-primary'}
-            onClick={() => void togglePush()}
-            disabled={pushBusy}
-          >
-            {pushBusy
-              ? 'Please wait…'
+        {isNativeApp() ? (
+          <>
+            <h3 className="card-subtitle">Alarm notifications (this app) ⏰</h3>
+            <p className="muted">
+              This native app rings habit alarms on your lock screen with sound and
+              vibration at the time you set — even while sleeping or when the app is
+              closed — and repeats at your chosen interval until you mark the habit
+              done. Keep Smart reminders on above and allow notifications (and
+              &quot;Alarms &amp; reminders&quot; on Android) for exact timing.
+            </p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void requestNativeAlarmPermission()}
+            >
+              Allow alarm notifications
+            </button>
+          </>
+        ) : (
+          <>
+          <h3 className="card-subtitle">Push notifications</h3>
+          <p className="muted">
+            {pushState === 'loading'
+              ? 'Checking push notification status…'
               : pushState === 'subscribed'
-                ? 'Disable push on this device'
-                : 'Enable push notifications'}
-          </button>
+                ? 'Push is on for this device. Habit reminders will arrive at their set time, even when HabitFlow is closed.'
+                : pushState === 'demo'
+                  ? 'Push notifications need a real Supabase account, so they are not available in demo mode.'
+                  : pushState === 'ios-install-required'
+                    ? 'On iPhone, push works only from the installed app: tap Share → Add to Home Screen, open HabitFlow from your Home Screen, then enable push here. (Requires iOS 16.4 or later.)'
+                    : pushState === 'unsupported'
+                      ? 'This browser does not support push notifications. Try Chrome on Android, or add HabitFlow to your Home Screen on iPhone (iOS 16.4+).'
+                      : pushState === 'denied'
+                        ? 'Notifications are blocked for HabitFlow. Allow them in your browser or phone settings, then come back here.'
+                        : 'Turn on push to get habit reminders at their set time, even when HabitFlow is closed. On iPhone, add HabitFlow to your Home Screen first.'}
+          </p>
+          <p className="muted">
+            Reminders vibrate strongly on Android and stay on screen until you open them. On
+            iPhone, web apps can't play a custom alarm sound — iOS uses your notification sound
+            and vibration settings, so check Settings → Sounds &amp; Haptics and keep HabitFlow
+            notification Sounds on.
+          </p>
+          {pushError && <p className="muted">{pushError}</p>}
+          {(pushState === 'default' || pushState === 'not-subscribed' || pushState === 'subscribed') && (
+            <button
+              type="button"
+              className={pushState === 'subscribed' ? 'btn-ghost' : 'btn-primary'}
+              onClick={() => void togglePush()}
+              disabled={pushBusy}
+            >
+              {pushBusy
+                ? 'Please wait…'
+                : pushState === 'subscribed'
+                  ? 'Disable push on this device'
+                  : 'Enable push notifications'}
+            </button>
+          )}
+          </>
         )}
 
         <h3 className="card-subtitle">Alarm sound (in-app) ⏰</h3>
