@@ -337,10 +337,10 @@ function prepareAndroid() {
     gradle = replaceOrThrow(gradle, /versionCode\s+\d+/,
       '// CI sets VERSION_CODE (run number) / VERSION_NAME so every APK/AAB\n' +
       '        // is an upgrade over the previous one; local builds default to 1/1.0.\n' +
-      '        versionCode (System.getenv("VERSION_CODE") ?: "1").toInteger()',
+      '        versionCode = (System.getenv("VERSION_CODE") ?: "1").toInteger()',
       'versionCode line');
     gradle = replaceOrThrow(gradle, /versionName\s+"[^"]*"/,
-      'versionName (System.getenv("VERSION_NAME") ?: "1.0")', 'versionName line');
+      'versionName = (System.getenv("VERSION_NAME") ?: "1.0")', 'versionName line');
     gradle = replaceOrThrow(gradle,
       / {4}buildTypes \{\n {8}release \{\n[\s\S]*?\n {8}\}\n {4}\}/,
       SIGNING_AND_BUILD_TYPES, 'buildTypes block');
