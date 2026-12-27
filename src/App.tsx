@@ -6,8 +6,10 @@ import Awards from './components/Awards';
 import CalendarView from './components/CalendarView';
 import Dashboard from './components/Dashboard';
 import HabitForm, { type HabitDraft } from './components/HabitForm';
+import LockScreen from './components/LockScreen';
 import Settings from './components/Settings';
 import { isAlarmEnabled, stopAlarm, unlockAlarm } from './lib/alarm';
+import { clearAppLock, isAppLockEnabled } from './lib/appLock';
 import { getCurrentUser, onAuthChange, signOut } from './lib/auth';
 import { isScheduledOn, todayKey } from './lib/dates';
 import { cancelNativeAlarms, onNativeResume, syncNativeAlarms } from './lib/nativeAlarm';
@@ -54,6 +56,8 @@ const ALARMED_SLOTS_KEY = 'habitflow:alarmed-slots';
  */
 const ALARM_OVERDUE_MINUTES_NO_REPEAT = 60;
 const SNOOZE_MINUTES = 5;
+/** Re-lock the app after this long in the background (app lock on). */
+const APP_LOCK_BACKGROUND_MS = 60_000;
 
 function readAlarmedSlots(): Set<string> {
   try {
@@ -90,6 +94,10 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard');
   const [form, setForm] = useState<FormState | null>(null);
   const [alarm, setAlarm] = useState<AlarmState | null>(null);
+  /** App lock (PIN/biometric, per device) — see lib/appLock.ts. */
+  const [locked, setLocked] = useState(false);
+  const lockedUserIdRef = useRef<string | null>(null);
+  const backgroundedAtRef = useRef<number | null>(null);
   /** habitId -> epoch ms when a snoozed alarm should ring again. */
   const snoozesRef = useRef(new Map<string, number>());
   /** Slots already rung this session (mirrors the localStorage guard). */
@@ -115,6 +123,57 @@ export default function App() {
       unsubscribe();
     };
   }, []);
+
+  // --- App lock -------------------------------------------------------------
+  // Lock on app start / sign-in when a PIN is set for this account on this
+  // device, and re-lock after 1 minute in the background. Keyed by user id
+  // so token-refresh auth events (same id, new object) don't re-lock.
+  useEffect(() => {
+    if (!user) {
+      lockedUserIdRef.current = null;
+      setLocked(false);
+      return;
+    }
+    if (lockedUserIdRef.current !== user.id) {
+      lockedUserIdRef.current = user.id;
+      setLocked(isAppLockEnabled(user.id));
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    const maybeRelock = () => {
+      const since = backgroundedAtRef.current;
+      backgroundedAtRef.current = null;
+      if (
+        since !== null &&
+        Date.now() - since >= APP_LOCK_BACKGROUND_MS &&
+        isAppLockEnabled(user.id)
+      ) {
+        stopAlarm();
+        setAlarm(null);
+        setLocked(true);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        backgroundedAtRef.current = Date.now();
+      } else {
+        maybeRelock();
+      }
+    };
+    const onPageHide = () => {
+      backgroundedAtRef.current = Date.now();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    const offResume = onNativeResume(maybeRelock);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      offResume();
+    };
+  }, [user]);
 
   // --- Load this user's data (authorisation: store only returns own rows) --
   useEffect(() => {
@@ -178,7 +237,7 @@ export default function App() {
   // Clock check: ring when a scheduled, incomplete habit's reminder slot
   // arrives while the app is open. Push notifications cover closed-app.
   useEffect(() => {
-    if (!data || alarm) return;
+    if (!data || alarm || locked) return;
     const check = () => {
       if (!isAlarmEnabled()) return;
       if (alarmedRef.current === null) alarmedRef.current = readAlarmedSlots();
@@ -251,7 +310,7 @@ export default function App() {
       window.removeEventListener('focus', check);
       window.removeEventListener('pageshow', check);
     };
-  }, [data, doneByHabit, alarm]);
+  }, [data, doneByHabit, alarm, locked]);
 
   const alarmHabit = alarm ? data?.habits.find((h) => h.id === alarm.habitId) ?? null : null;
 
@@ -360,6 +419,14 @@ export default function App() {
     setTab('dashboard');
   }, []);
 
+  /** Forgot PIN: clear this device's lock and sign out. The account
+   *  password remains the root credential, so this never bricks access. */
+  const handleForgotPin = useCallback(async () => {
+    if (user) clearAppLock(user.id);
+    setLocked(false);
+    await handleSignOut();
+  }, [user, handleSignOut]);
+
   const handleAlarmMarkDone = useCallback(() => {
     if (!alarmHabit) return;
     stopAlarm();
@@ -393,6 +460,16 @@ export default function App() {
 
   if (!user) {
     return <AuthScreen onAuthed={setUser} />;
+  }
+
+  if (locked) {
+    return (
+      <LockScreen
+        user={user}
+        onUnlock={() => setLocked(false)}
+        onForgotPin={() => void handleForgotPin()}
+      />
+    );
   }
 
   if (loadError) {
