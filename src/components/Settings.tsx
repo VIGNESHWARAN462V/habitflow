@@ -6,6 +6,16 @@ import {
   setAlarmEnabled,
   stopAlarm,
 } from '../lib/alarm';
+import {
+  clearAppLock,
+  getAppLockConfig,
+  isBiometricAvailable,
+  isBiometricSupportedPlatform,
+  isValidPin,
+  setAppLockPin,
+  setBiometricUnlock,
+  verifyAppLockPin,
+} from '../lib/appLock';
 import { DEMO_MODE } from '../lib/auth';
 import {
   getPushState,
@@ -46,6 +56,69 @@ export default function Settings({ user, settings, habits, doneByHabit, onSave, 
   const [alarmBlocked, setAlarmBlocked] = useState(false);
   const [alarmTesting, setAlarmTesting] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  // App lock (PIN + optional biometric, per device)
+  const [lockConfig, setLockConfig] = useState(() => getAppLockConfig(user.id));
+  const [lockMode, setLockMode] = useState<'idle' | 'set' | 'change' | 'disable'>('idle');
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [lockError, setLockError] = useState<string | null>(null);
+  const [lockBusy, setLockBusy] = useState(false);
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    isBiometricAvailable().then((available) => {
+      if (!cancelled) setBiometricAvailable(available);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function resetLockForm() {
+    setLockMode('idle');
+    setCurrentPin('');
+    setNewPin('');
+    setConfirmPin('');
+    setLockError(null);
+  }
+
+  async function submitLockForm() {
+    setLockError(null);
+    setLockBusy(true);
+    try {
+      if (lockMode === 'set' || lockMode === 'change') {
+        if (lockMode === 'change' && !(await verifyAppLockPin(user.id, currentPin))) {
+          setLockError('Current PIN is incorrect.');
+          return;
+        }
+        if (!isValidPin(newPin)) {
+          setLockError('New PIN must be 4 to 6 digits.');
+          return;
+        }
+        if (newPin !== confirmPin) {
+          setLockError('New PIN and confirmation do not match.');
+          return;
+        }
+        await setAppLockPin(user.id, newPin);
+      } else if (lockMode === 'disable') {
+        if (!(await verifyAppLockPin(user.id, currentPin))) {
+          setLockError('PIN is incorrect.');
+          return;
+        }
+        clearAppLock(user.id);
+      }
+      setLockConfig(getAppLockConfig(user.id));
+      resetLockForm();
+    } finally {
+      setLockBusy(false);
+    }
+  }
+
+  function toggleBiometric(enabled: boolean) {
+    setBiometricUnlock(user.id, enabled);
+    setLockConfig(getAppLockConfig(user.id));
+  }
   useEffect(() => {
     const t = window.setInterval(() => setNowTick(Date.now()), 30_000);
     return () => window.clearInterval(t);
@@ -353,6 +426,135 @@ export default function Settings({ user, settings, habits, doneByHabit, onSave, 
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="card settings-card">
+        <h2 className="card-title">Security 🔒</h2>
+        <p className={`alarm-status ${lockConfig ? 'is-on' : 'is-off'}`} role="status">
+          <span className="status-dot" aria-hidden="true" />
+          {lockConfig ? 'App lock is ON' : 'App lock is OFF'}
+        </p>
+        <p className="muted">
+          App lock asks for a PIN{isBiometricSupportedPlatform() ? ' (or Face ID / fingerprint)' : ''}{' '}
+          when HabitFlow opens and after 1 minute in the background, so nobody who picks
+          up your phone can see your habits. It is stored only on this device — your PIN
+          is never sent anywhere. Forgot it? Sign out from the lock screen and sign back
+          in with your account password.
+        </p>
+
+        {lockConfig && isBiometricSupportedPlatform() && (
+          <label className="switch-row">
+            <span>Face ID / fingerprint unlock</span>
+            <span className="switch-control">
+              <span className={`switch-state ${lockConfig.biometric ? 'is-on' : 'is-off'}`}>
+                {lockConfig.biometric ? 'ON' : 'OFF'}
+              </span>
+              <input
+                type="checkbox"
+                checked={lockConfig.biometric}
+                disabled={!biometricAvailable && !lockConfig.biometric}
+                onChange={(e) => toggleBiometric(e.target.checked)}
+                aria-label={`Face ID or fingerprint unlock, currently ${lockConfig.biometric ? 'on' : 'off'}`}
+              />
+            </span>
+          </label>
+        )}
+        {lockConfig && isBiometricSupportedPlatform() && !biometricAvailable && (
+          <p className="muted">
+            No Face ID / fingerprint is set up on this device yet — add one in your phone
+            settings to use biometric unlock. PIN unlock still works.
+          </p>
+        )}
+
+        {lockMode === 'idle' && (
+          <div className="lock-actions">
+            {!lockConfig && (
+              <button type="button" className="btn-primary" onClick={() => setLockMode('set')}>
+                Set app lock PIN
+              </button>
+            )}
+            {lockConfig && (
+              <>
+                <button type="button" className="btn-ghost" onClick={() => setLockMode('change')}>
+                  Change PIN
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setLockMode('disable')}>
+                  Turn off app lock
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {lockMode !== 'idle' && (
+          <div className="lock-form">
+            {(lockMode === 'change' || lockMode === 'disable') && (
+              <label>
+                Current PIN
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Current PIN"
+                />
+              </label>
+            )}
+            {(lockMode === 'set' || lockMode === 'change') && (
+              <>
+                <label>
+                  New PIN (4–6 digits)
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    pattern="[0-9]*"
+                    maxLength={6}
+                    value={newPin}
+                    onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="New PIN"
+                  />
+                </label>
+                <label>
+                  Confirm new PIN
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    pattern="[0-9]*"
+                    maxLength={6}
+                    value={confirmPin}
+                    onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Confirm PIN"
+                  />
+                </label>
+              </>
+            )}
+            {lockError && <p className="form-error" role="alert">{lockError}</p>}
+            <div className="lock-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void submitLockForm()}
+                disabled={lockBusy}
+              >
+                {lockBusy
+                  ? 'Please wait…'
+                  : lockMode === 'set'
+                    ? 'Turn on app lock'
+                    : lockMode === 'change'
+                      ? 'Change PIN'
+                      : 'Turn off app lock'}
+              </button>
+              <button type="button" className="btn-ghost" onClick={resetLockForm} disabled={lockBusy}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="card settings-card">
