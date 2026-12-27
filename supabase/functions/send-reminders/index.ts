@@ -302,6 +302,9 @@ Deno.serve(async (req: Request) => {
             await webpush.sendNotification(
               { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
               payload,
+              // High urgency: push services deliver immediately and wake
+              // the device instead of batching; keep for 1 hour if offline.
+              { TTL: 3600, urgency: 'high' },
             );
             delivered++;
           } catch (err) {
