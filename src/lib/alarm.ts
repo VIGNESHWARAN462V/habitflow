@@ -56,7 +56,9 @@ export async function unlockAlarm(): Promise<boolean> {
   const ctx = getAudioContext();
   if (!ctx) return false;
   try {
-    if (ctx.state === 'suspended') await ctx.resume();
+    // iOS also parks the context in 'interrupted' after backgrounding or
+    // a phone call; resume from anything except running/closed.
+    if (ctx.state !== 'running' && ctx.state !== 'closed') await ctx.resume();
   } catch {
     return false;
   }
@@ -109,7 +111,9 @@ export function startAlarm(): void {
   ringing = true;
   const ctx = getAudioContext();
   if (ctx) {
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    if (ctx.state !== 'running' && ctx.state !== 'closed') {
+      void ctx.resume().catch(() => {});
+    }
     beepBurst(ctx);
     beepTimer = window.setInterval(() => {
       if (ctx.state === 'running') beepBurst(ctx);
