@@ -340,7 +340,7 @@ function prepareAndroid() {
       '        versionCode (System.getenv("VERSION_CODE") ?: "1").toInteger()',
       'versionCode line');
     gradle = replaceOrThrow(gradle, /versionName\s+"[^"]*"/,
-      'versionName System.getenv("VERSION_NAME") ?: "1.0"', 'versionName line');
+      'versionName (System.getenv("VERSION_NAME") ?: "1.0")', 'versionName line');
     gradle = replaceOrThrow(gradle,
       / {4}buildTypes \{\n {8}release \{\n[\s\S]*?\n {8}\}\n {4}\}/,
       SIGNING_AND_BUILD_TYPES, 'buildTypes block');
