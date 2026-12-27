@@ -137,6 +137,12 @@ export default function Settings({ user, settings, onSave, onSignOut }: Props) {
                       ? 'Notifications are blocked for HabitFlow. Allow them in your browser or phone settings, then come back here.'
                       : 'Turn on push to get habit reminders at their set time, even when HabitFlow is closed. On iPhone, add HabitFlow to your Home Screen first.'}
         </p>
+        <p className="muted">
+          Reminders vibrate strongly on Android and stay on screen until you open them. On
+          iPhone, web apps can't play a custom alarm sound — iOS uses your notification sound
+          and vibration settings, so check Settings → Sounds &amp; Haptics and keep HabitFlow
+          notification Sounds on.
+        </p>
         {pushError && <p className="muted">{pushError}</p>}
         {(pushState === 'default' || pushState === 'not-subscribed' || pushState === 'subscribed') && (
           <button
