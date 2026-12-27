@@ -22,11 +22,16 @@
  *     from ANDROID_KEYSTORE_* env vars with debug fallback + version from
  *     VERSION_CODE/VERSION_NAME env in app/build.gradle; alarm.wav in
  *     res/raw; notification small icon (ic_stat_icon vector); launcher
- *     icons (legacy, round, adaptive foreground) + background colour.
+ *     icons (legacy, round, adaptive foreground) + background colour;
+ *     security hardening (allowBackup=false, usesCleartextTraffic=false,
+ *     network security config forbidding cleartext — see
+ *     docs/SECURITY.md).
  *   iOS: alarm.wav copied into the app bundle and registered in
- *     project.pbxproj; NSUserNotificationUsageDescription +
+ *     project.pbxproj; NSUserNotificationUsageDescription,
+ *     NSFaceIDUsageDescription (app-lock biometric unlock) +
  *     UIBackgroundModes in Info.plist; AppIcon from resources/icon.png;
- *     bundle id / deployment target asserted in project.pbxproj.
+ *     bundle id / deployment target asserted in project.pbxproj; App
+ *     Transport Security left at its secure default (no exceptions).
  *     (Bundle id and app name themselves come from capacitor.config.ts,
  *     which `cap add` reads when generating the projects.)
  */
@@ -283,19 +288,47 @@ const IC_STAT_ICON = `<vector xmlns:android="http://schemas.android.com/apk/res/
 </vector>
 `;
 
+const NETWORK_SECURITY_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
+<!-- HabitFlow only ever talks to Supabase over HTTPS. Cleartext (plain
+     HTTP) traffic is forbidden app-wide, including in the WebView. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
+`;
+
 function prepareAndroid() {
   if (!existsSync(join(root, 'android/app/build.gradle'))) {
     throw new Error('android/ not found — run `npx cap add android` first.');
   }
 
-  // 1. AndroidManifest.xml — alarm permissions
+  // 1. AndroidManifest.xml — alarm permissions + security hardening
   const manifestPath = 'android/app/src/main/AndroidManifest.xml';
   let manifest = read(manifestPath);
+  let manifestChanged = false;
   if (!manifest.includes('android.permission.POST_NOTIFICATIONS')) {
     manifest = replaceOrThrow(manifest, '</manifest>',
       `${ANDROID_PERMISSIONS}\n</manifest>`, 'manifest closing tag');
-    write(manifestPath, manifest);
+    manifestChanged = true;
   } else log('AndroidManifest.xml already has alarm permissions');
+  if (!manifest.includes('networkSecurityConfig')) {
+    // Harden <application>: no cloud/device backup of app data (session
+    // tokens, PIN hash), no cleartext HTTP, explicit network config.
+    manifest = manifest.replace(/android:allowBackup="(?:true|false)"/,
+      'android:allowBackup="false"');
+    if (!manifest.includes('android:allowBackup=')) {
+      manifest = replaceOrThrow(manifest, '<application',
+        '<application\n        android:allowBackup="false"', 'application tag');
+    }
+    manifest = manifest.replace(/\s*android:usesCleartextTraffic="(?:true|false)"/, '');
+    manifest = replaceOrThrow(manifest, '<application',
+      '<application\n        android:usesCleartextTraffic="false"' +
+      '\n        android:networkSecurityConfig="@xml/network_security_config"',
+      'application tag');
+    manifestChanged = true;
+  } else log('AndroidManifest.xml already hardened');
+  if (manifestChanged) write(manifestPath, manifest);
+  write('android/app/src/main/res/xml/network_security_config.xml',
+    NETWORK_SECURITY_CONFIG);
 
   // 2. app/build.gradle — env version + signing with debug fallback
   const gradlePath = 'android/app/build.gradle';
@@ -339,6 +372,8 @@ function prepareAndroid() {
 
 const IOS_PLIST_ADDITIONS = `\t<key>NSUserNotificationUsageDescription</key>
 \t<string>HabitFlow sends alarm reminders for your habits at the times you set, with sound, even when the app is closed.</string>
+\t<key>NSFaceIDUsageDescription</key>
+\t<string>HabitFlow uses Face ID to unlock the app when app lock is turned on.</string>
 \t<key>UIBackgroundModes</key>
 \t<array>
 \t\t<string>fetch</string>
@@ -358,12 +393,26 @@ function prepareIos() {
   // 1. Alarm sound in the app bundle
   copy('resources/alarm.wav', 'ios/App/App/alarm.wav');
 
-  // 2. Info.plist — notification usage string + background modes
+  // 2. Info.plist — notification/Face ID usage strings + background modes.
+  //    App Transport Security stays at its secure default: no
+  //    NSAppTransportSecurity exceptions are added (HTTPS only), and any
+  //    that appear fail loudly so they get reviewed, not shipped silently.
   const plistPath = 'ios/App/App/Info.plist';
   let plist = read(plistPath);
+  if (plist.includes('NSAppTransportSecurity')) {
+    throw new Error(
+      'Info.plist contains NSAppTransportSecurity — HabitFlow must keep ATS ' +
+      'at its secure default (no cleartext exceptions). Review before shipping.');
+  }
   if (!plist.includes('NSUserNotificationUsageDescription')) {
     plist = replaceOrThrow(plist, '</dict>\n</plist>',
       `${IOS_PLIST_ADDITIONS}</dict>\n</plist>`, 'Info.plist closing tags');
+    write(plistPath, plist);
+  } else if (!plist.includes('NSFaceIDUsageDescription')) {
+    plist = replaceOrThrow(plist, '</dict>\n</plist>',
+      '\t<key>NSFaceIDUsageDescription</key>\n' +
+      '\t<string>HabitFlow uses Face ID to unlock the app when app lock is turned on.</string>\n' +
+      '</dict>\n</plist>', 'Info.plist closing tags');
     write(plistPath, plist);
   } else log('Info.plist already customised');
 
