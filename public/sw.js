@@ -1,7 +1,7 @@
 /* HabitFlow service worker: cache-first app shell for installability and
    offline starts. Only same-origin GET requests are cached; API/auth
    traffic (Supabase) always goes to the network. */
-const CACHE = 'habitflow-v2';
+const CACHE = 'habitflow-v3';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -62,6 +62,13 @@ self.addEventListener('push', (event) => {
     badge: './icons/icon.svg',
     tag: payload.habitId ? `habit-${payload.habitId}` : 'habitflow-reminder',
     renotify: true,
+    // As alarm-like as Web Push allows: strong vibration pattern
+    // (Android honours this; iOS uses its own notification haptics),
+    // and the notification stays until the user interacts with it.
+    vibrate: [300, 150, 300, 150, 600],
+    requireInteraction: true,
+    timestamp: Date.now(),
+    actions: [{ action: 'open', title: 'Open HabitFlow' }],
     data: { url: payload.url || './', habitId: payload.habitId || null },
   };
   event.waitUntil(self.registration.showNotification(title, options));
