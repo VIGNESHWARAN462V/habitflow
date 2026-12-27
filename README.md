@@ -8,7 +8,9 @@ account, and track habits with smart reminders, streaks, a calendar history,
 analytics and achievements. Each user's data is private to their account.
 
 Built with **Vite + React + TypeScript** and plain CSS. Deployed for free on
-**GitHub Pages**. Real multi-device accounts use **Supabase** (Auth +
+**GitHub Pages**, and wrapped with **Capacitor** as native Android/iOS apps
+with true lock-screen alarm notifications (see
+[docs/NATIVE.md](docs/NATIVE.md)). Real multi-device accounts use **Supabase** (Auth +
 Postgres with Row Level Security); without Supabase configured, the app runs
 in a clearly-labelled local **demo mode**.
 
@@ -192,8 +194,35 @@ supabase/repeat-interval.sql  Repeat-interval column (existing projects)
 supabase/custom-interval.sql  Custom repeat values 5-720 min (existing projects)
 supabase/functions/send-reminders/  Edge Function that sends push reminders
 .github/workflows/deploy.yml  GitHub Pages deployment
+.github/workflows/android-apk.yml  Android APK/AAB build + android-latest release
+.github/workflows/ios-build.yml  iOS unsigned build verification
+scripts/prepare-native.mjs  Generates+customises android/ ios/ in CI (not committed)
+capacitor.config.ts       Native app config (com.vigneshwaran.habitflow)
+docs/NATIVE.md            APK install, Play Store + App Store publishing steps
+resources/                App icon.png + alarm.wav (only native source assets)
 public/                   PWA manifest, service worker, icons
 ```
+
+## Native apps: Android APK now, Play Store + App Store later
+
+- **Android (available now):** download `HabitFlow.apk` from the
+  [android-latest release](https://github.com/VIGNESHWARAN462V/habitflow/releases/tag/android-latest)
+  and install it directly — no Play Store needed. Alarms ring on the lock
+  screen with sound + vibration while the app is closed/sleeping, repeating
+  at your custom interval until the habit is marked done. Same account and
+  habits as the web app. CI (`.github/workflows/android-apk.yml`) rebuilds
+  and republishes the APK (plus the Play-ready `HabitFlow.aab`) on every
+  push to `main`.
+- **Google Play (later):** signed AAB build is ready; add the upload-keystore
+  secrets, then follow the Play steps (developer account, privacy policy,
+  data safety, exact-alarm/full-screen-intent declarations) in
+  [docs/NATIVE.md](docs/NATIVE.md).
+- **Apple App Store (later):** CI generates the iOS project and verifies it
+  compiles (`.github/workflows/ios-build.yml`, unsigned IPA artifact).
+  Native `android/`/`ios/` projects are generated in CI by
+  `scripts/prepare-native.mjs`, not committed.
+  Publishing needs an Apple Developer account ($99/year) for signing +
+  TestFlight/App Store Connect — steps in [docs/NATIVE.md](docs/NATIVE.md).
 
 ## Limitations
 

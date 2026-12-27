@@ -5,3 +5,11 @@ dist
 *.local
 .DS_Store
 *.tsbuildinfo
+# Capacitor native projects are GENERATED, not committed (100+ files, many
+# binary). CI and local dev regenerate them with:
+#   npx cap add android|ios && node scripts/prepare-native.mjs android|ios
+# All customisations live in scripts/prepare-native.mjs + resources/.
+android/
+ios/
+*.keystore
+*.jks
