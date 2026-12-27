@@ -29,11 +29,19 @@ in a clearly-labelled local **demo mode**.
   habit; with push enabled in Settings, a real Web Push notification
   arrives at that time **even when the app is closed** (sent by a
   Supabase Edge Function on a per-minute cron, in each user's timezone).
-  There is no in-app reminder banner — reminders come only as
-  notifications. They **keep repeating at the chosen interval — every
+  They **keep repeating at the chosen interval — every
   30 minutes, 1 hour (default), 2 hours, or a custom interval you set
   (5–720 minutes) — until the habit is marked done** (max 48 repeats a
   day, stopping at midnight), or not at all if set to "Don't repeat".
+- **In-app alarm (both notification + alarm)** — when HabitFlow is
+  **open** at a habit's reminder time, a full-screen alarm rings with a
+  looping WebAudio tone and vibration until you tap **Mark done**,
+  **Snooze 5 min** or **Dismiss**; it re-rings at each repeat-interval
+  slot while the habit is incomplete. When the app is **closed**, the
+  push notification above arrives instead. Enable/test the sound once in
+  **Settings → Alarm sound (in-app)** (browsers require a tap before
+  audio can play); the on/off choice is stored per device in
+  localStorage, no database column needed.
 - **Streaks** — current and longest streak per habit, counting only
   scheduled days.
 - **Calendar** — monthly history (all done / some done / missed) with
@@ -42,7 +50,8 @@ in a clearly-labelled local **demo mode**.
   chart, per-habit meters and simple insights.
 - **Achievements** — 3 / 7 / 30-day streak badges, completion milestones,
   points (+10 per completion) and levels.
-- **Settings** — display name, notification toggle + push enable/disable, theme
+- **Settings** — display name, notification toggle + push enable/disable,
+  in-app alarm sound enable/test, theme
   (system / light / dark), sign out.
 - **Starter ideas** — Morning Exercise, Drink Water, Read 10 Pages, Learn
   JavaScript, Wake Up Early and Sleep Early prefill the create form.
@@ -167,12 +176,14 @@ src/
     CalendarView.tsx      Monthly history + backfill
     Analytics.tsx         Weekly/monthly stats, chart, insights
     Awards.tsx            Badges, points, levels, streaks
-    Settings.tsx          Profile, notifications, theme, sign out
+    Settings.tsx          Profile, notifications + alarm, theme, sign out
+    AlarmOverlay.tsx      Full-screen ringing alarm (done/snooze/dismiss)
   lib/
     auth.ts               Supabase Auth + local demo accounts
     store.ts              Data layer (Supabase or localStorage per user)
     supabase.ts           Client + config detection
     push.ts               Web Push subscribe/unsubscribe + state
+    alarm.ts              In-app alarm tone/vibration engine (WebAudio)
     dates.ts              Scheduling, streaks, completion rates
     types.ts              Types, categories, icons, starter ideas
 supabase/schema.sql       Tables + Row Level Security policies
@@ -187,18 +198,21 @@ public/                   PWA manifest, service worker, icons
 ## Limitations
 
 - **Push needs the one-time setup above** (VAPID keys, Edge Function,
-  cron). Without it — or in demo mode — no reminders are sent, since
-  reminders come only as push notifications (there is no in-app banner).
-  On iOS, push requires
+  cron). Without it — or in demo mode — no closed-app reminders are
+  sent; the in-app alarm still rings while HabitFlow is open. On iOS,
+  push requires
   iOS 16.4+ and the app installed to the Home Screen; each device must
   enable push separately in Settings.
-- **Reminders are alarm-like, not a real alarm.** Notifications use a
-  strong vibration pattern, stay on screen until opened
-  (`requireInteraction`), and are sent with high urgency. Android honours
-  the vibration pattern; iOS ignores it and uses the phone's notification
-  sound/vibration settings — web apps cannot play a custom alarm sound or
-  override silent/Focus modes on iPhone. For a true alarm, pair HabitFlow
-  with the phone's Clock alarm.
+- **Notification + alarm, with iOS limits.** You get both: a real
+  ringing alarm (sound + vibration, full-screen) while HabitFlow is
+  open, and a push notification when it is closed. Push notifications
+  use a strong vibration pattern, stay on screen until opened
+  (`requireInteraction`), and are sent with high urgency. Android
+  honours the vibration pattern; iOS ignores it and uses the phone's
+  notification sound/vibration settings — iPhone web apps cannot ring a
+  true alarm or play a custom alarm sound while closed, nor override
+  silent/Focus modes. For a wake-up alarm with the app closed on
+  iPhone, pair HabitFlow with the phone's Clock alarm.
 - **Demo mode is not secure storage.** Salted SHA-256 in localStorage is
   fine for a demo, but anyone with the device/browser profile can read the
   data. Use Supabase for real users.
