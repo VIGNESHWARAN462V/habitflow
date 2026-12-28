@@ -24,7 +24,14 @@ import {
   type PushState,
 } from '../lib/push';
 import { addDays, formatTime, isScheduledOn, todayKey } from '../lib/dates';
-import { isNativeApp, requestNativeAlarmPermission } from '../lib/nativeAlarm';
+import {
+  getNativeAlarmPermission,
+  isNativeApp,
+  onNativeResume,
+  requestNativeAlarmPermission,
+  syncNativeAlarms,
+  type NativeAlarmPermissionResult,
+} from '../lib/nativeAlarm';
 import {
   normalizeRepeatInterval,
   type Habit,
@@ -51,6 +58,36 @@ export default function Settings({ user, settings, habits, doneByHabit, onSave, 
   const [pushState, setPushState] = useState<PushState | 'loading'>('loading');
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
+  const [nativePerm, setNativePerm] = useState<NativeAlarmPermissionResult | null>(null);
+  const [nativePermBusy, setNativePermBusy] = useState(false);
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let cancelled = false;
+    const refresh = () => {
+      void getNativeAlarmPermission().then((result) => {
+        if (!cancelled) setNativePerm(result);
+      });
+    };
+    refresh();
+    const unsubscribe = onNativeResume(refresh);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  async function allowNativeAlarms() {
+    setNativePermBusy(true);
+    try {
+      const result = await requestNativeAlarmPermission();
+      setNativePerm(result);
+      if (result.granted) {
+        await syncNativeAlarms(habits, doneByHabit, settings.notifications_enabled);
+      }
+    } finally {
+      setNativePermBusy(false);
+    }
+  }
   const [alarmOn, setAlarmOn] = useState(isAlarmEnabled());
   const [alarmReady, setAlarmReady] = useState(isAlarmUnlocked());
   const [alarmBlocked, setAlarmBlocked] = useState(false);
@@ -309,12 +346,40 @@ export default function Settings({ user, settings, habits, doneByHabit, onSave, 
               done. Keep Smart reminders on above and allow notifications (and
               &quot;Alarms &amp; reminders&quot; on Android) for exact timing.
             </p>
+            {nativePerm?.granted ? (
+              <p className="alarm-confirm" role="status">
+                ✓ Alarm notifications allowed
+                {nativePerm.exact === 'denied'
+                  ? ' — but exact alarms are off, so timing may be delayed. Tap below to open Alarms & reminders settings.'
+                  : ' — alarms will ring on your lock screen at the set time.'}
+              </p>
+            ) : nativePerm?.display === 'denied' ? (
+              <p className="alarm-blocked" role="alert">
+                Notifications are blocked for HabitFlow, so Android will not show the
+                Allow prompt again. Open phone Settings → Apps → HabitFlow →
+                Notifications → turn on Allow notifications. Also check Settings →
+                Apps → HabitFlow → Alarms &amp; reminders → Allow. Then come back
+                here — this screen updates automatically.
+              </p>
+            ) : null}
+            {nativePerm?.error && (
+              <p className="alarm-blocked" role="alert">
+                Could not check alarm permission: {nativePerm.error}
+              </p>
+            )}
             <button
               type="button"
               className="btn-primary"
-              onClick={() => void requestNativeAlarmPermission()}
+              disabled={nativePermBusy}
+              onClick={() => void allowNativeAlarms()}
             >
-              Allow alarm notifications
+              {nativePermBusy
+                ? 'Checking…'
+                : nativePerm?.granted
+                  ? nativePerm.exact === 'denied'
+                    ? 'Allow exact alarms (Alarms & reminders)'
+                    : '✓ Alarm notifications allowed — tap to re-check'
+                  : 'Allow alarm notifications'}
             </button>
           </>
         ) : (
