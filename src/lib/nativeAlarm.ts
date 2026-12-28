@@ -62,17 +62,87 @@ async function ensureChannel(): Promise<void> {
   channelReady = true;
 }
 
-/** Ask for notification permission (native only). Returns granted or not. */
-export async function requestNativeAlarmPermission(): Promise<boolean> {
-  if (!isNativeApp()) return false;
+export interface NativeAlarmPermissionResult {
+  /** Notification permission granted (alarms can be shown). */
+  granted: boolean;
+  /** Raw display permission: granted | denied | prompt | prompt-with-rationale. */
+  display: string;
+  /** Android exact-alarm setting: granted | denied | not-applicable. */
+  exact: string;
+  /** Error message if something threw — surfaced in UI, never swallowed. */
+  error: string | null;
+}
+
+async function exactAlarmStatus(): Promise<string> {
+  if (Capacitor.getPlatform() !== 'android') return 'not-applicable';
+  try {
+    const status = await LocalNotifications.checkExactNotificationSetting();
+    return status.exact_alarm;
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** Current native alarm permission state without prompting. */
+export async function getNativeAlarmPermission(): Promise<NativeAlarmPermissionResult> {
+  if (!isNativeApp()) {
+    return { granted: false, display: 'unsupported', exact: 'not-applicable', error: null };
+  }
+  try {
+    const current = await LocalNotifications.checkPermissions();
+    return {
+      granted: current.display === 'granted',
+      display: current.display,
+      exact: await exactAlarmStatus(),
+      error: null,
+    };
+  } catch (err) {
+    return {
+      granted: false,
+      display: 'unknown',
+      exact: 'unknown',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Ask for notification permission (native only), then the Android
+ * exact-alarm setting if needed. NOTE: if the user denied notifications
+ * once before, Android will NOT show the prompt again — requestPermissions
+ * resolves immediately with 'denied'. Callers must show Settings guidance
+ * in that case (the old button silently did nothing visible).
+ */
+export async function requestNativeAlarmPermission(): Promise<NativeAlarmPermissionResult> {
+  if (!isNativeApp()) {
+    return { granted: false, display: 'unsupported', exact: 'not-applicable', error: null };
+  }
   try {
     await ensureChannel();
-    const current = await LocalNotifications.checkPermissions();
-    if (current.display === 'granted') return true;
-    const result = await LocalNotifications.requestPermissions();
-    return result.display === 'granted';
-  } catch {
-    return false;
+    let current = await LocalNotifications.checkPermissions();
+    if (current.display !== 'granted') {
+      current = await LocalNotifications.requestPermissions();
+    }
+    let exact = await exactAlarmStatus();
+    if (current.display === 'granted' && exact === 'denied') {
+      // Opens Android Settings > Alarms & reminders for this app and
+      // resolves with the resulting status when the user returns.
+      const changed = await LocalNotifications.changeExactNotificationSetting();
+      exact = changed.exact_alarm;
+    }
+    return {
+      granted: current.display === 'granted',
+      display: current.display,
+      exact,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      granted: false,
+      display: 'unknown',
+      exact: 'unknown',
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
@@ -164,8 +234,8 @@ export function syncNativeAlarms(
         }
         if (!job.enabled) continue;
 
-        const granted = await requestNativeAlarmPermission();
-        if (!granted) continue;
+        const permission = await getNativeAlarmPermission();
+        if (!permission.granted) continue;
 
         const notifications = buildNotifications(job.habits, job.doneByHabit, new Date());
         if (notifications.length > 0) {
