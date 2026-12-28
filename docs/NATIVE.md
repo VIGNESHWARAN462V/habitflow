@@ -190,3 +190,12 @@ so native and web share accounts and data.
   schedules cover fewer days ahead until the app is opened again.
 - **Battery optimisers** (some Android OEMs) can delay/kill background
   alarms; users may need to exempt HabitFlow from battery optimisation.
+
+## If "Allow alarm notifications" seems to do nothing (Android)
+
+If notifications were denied once, Android will not show the Allow prompt
+again. The app now detects this and shows guidance in Settings. Manual fix:
+phone Settings → Apps → HabitFlow → Notifications → Allow notifications,
+and Settings → Apps → HabitFlow → Alarms & reminders → Allow (exact
+timing). Return to HabitFlow Settings — the status refreshes automatically
+and alarms are re-scheduled.
